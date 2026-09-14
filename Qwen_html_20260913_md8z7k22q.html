@@ -501,7 +501,16 @@
         let currentTime = 0;
         for (let i = 0; i < actor.points.length; i++) {
             if (i === 0) {
-                schedule.push({ time: 0, point: actor.points[0], wait: 0, endWait: 0 });
+                // Check voor wachttijd/trigger op eerste segment
+                let seg = actor.segments[0] || {};
+                let waitTime = seg.waitTime || 0;
+                if (seg.syncToBoat && state.boot.length > 1 && seg.boatTriggerDist !== undefined) {
+                    let boatSpeed = parseFloat(document.getElementById('boatSpeed').value) || 6;
+                    let boatTimeAtTrigger = (seg.boatTriggerDist / 1000) / boatSpeed * 3600;
+                    let delay = boatTimeAtTrigger - currentTime;
+                    if (delay > 0) waitTime = delay;
+                }
+                schedule.push({ time: 0, point: actor.points[0], wait: waitTime, endWait: waitTime });
                 continue;
             }
             let prev = actor.points[i - 1], curr = actor.points[i];
@@ -509,13 +518,19 @@
             let seg = actor.segments[i - 1] || {};
             let speed = seg.speed || actor.defaultSpeed || 5;
             let travelTime = (d / 1000) / speed * 3600;
+            // Reis eerst naar het punt
             currentTime += travelTime;
-            let waitTime = seg.waitTime || 0;
-            if (seg.syncToBoat && state.boot.length > 1 && seg.boatTriggerDist !== undefined) {
-                let boatSpeed = parseFloat(document.getElementById('boatSpeed').value) || 6;
-                let boatTimeAtTrigger = (seg.boatTriggerDist / 1000) / boatSpeed * 3600;
-                let delay = boatTimeAtTrigger - currentTime;
-                if (delay > 0) waitTime += delay;
+            // Check dan voor wachttijd/trigger OP dit punt (voor het volgende segment)
+            let waitTime = 0;
+            if (i < actor.segments.length) {
+                let nextSeg = actor.segments[i] || {};
+                waitTime = nextSeg.waitTime || 0;
+                if (nextSeg.syncToBoat && state.boot.length > 1 && nextSeg.boatTriggerDist !== undefined) {
+                    let boatSpeed = parseFloat(document.getElementById('boatSpeed').value) || 6;
+                    let boatTimeAtTrigger = (nextSeg.boatTriggerDist / 1000) / boatSpeed * 3600;
+                    let delay = boatTimeAtTrigger - currentTime;
+                    if (delay > 0) waitTime = delay;
+                }
             }
             schedule.push({ time: currentTime, point: curr, wait: waitTime, endWait: currentTime + waitTime });
         }
@@ -525,12 +540,19 @@
     function getActorPositionAtTime(actor, time) {
         let schedule = getActorSchedule(actor);
         if (schedule.length === 0) return actor.points[0];
+        
+        // Eerst controleren of we in een wachttijd fase zitten (VOOR het bewegen naar volgend punt)
         for (let i = 0; i < schedule.length; i++) {
             let ev = schedule[i];
-            if (time <= ev.endWait) return ev.point;
+            // Als tijd <= endWait van dit event, dan zijn we nog aan het wachten op dit punt
+            if (time <= ev.endWait) {
+                return ev.point;
+            }
+            // Als we voorbij de wachttijd zijn, check of we onderweg zijn naar het volgende punt
             if (i < schedule.length - 1) {
                 let nextEv = schedule[i + 1];
-                if (time <= nextEv.time) {
+                // Als tijd tussen endWait van huidige punt en time van volgende punt ligt
+                if (time >= ev.endWait && time <= nextEv.time) {
                     let ratio = (time - ev.endWait) / (nextEv.time - ev.endWait);
                     return L.latLng(
                         ev.point.lat + (nextEv.point.lat - ev.point.lat) * ratio,
@@ -1233,7 +1255,7 @@
                             <label for="trigger_${i}" class="text-xs font-medium text-slate-700 cursor-pointer">Trigger</label>
                             
                             <input type="radio" name="trigger_type_${i}" id="wait_${i}" ${seg.syncToBoat || seg.waitTime > 0 ? 'checked' : ''} 
-                                onchange="saveState();let a=state.actors.find(x=>x.id==='${actor.id}');if(a.segments[${i-1}].waitTime===0){a.segments[${i-1}].waitTime=10;}disableTriggerPlacement();updateUI();autoSave();"
+                                onchange="saveState();let a=state.actors.find(x=>x.id==='${actor.id}');if(a.segments[${i-1}].waitTime===0){a.segments[${i-1}].waitTime=0;}disableTriggerPlacement();updateUI();autoSave();"
                                 class="ml-3 rounded text-indigo-600 focus:ring-indigo-500">
                             <label for="wait_${i}" class="text-xs font-medium text-slate-700 cursor-pointer">Wachttijd</label>
                         </div>
