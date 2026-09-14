@@ -524,42 +524,55 @@
     function getActorSchedule(actor) {
         let schedule = [];
         let currentTime = 0;
-        for (let i = 0; i < actor.points.length; i++) {
-            if (i === 0) {
-                // Check voor wachttijd/trigger op eerste segment - standaard is waitTime nu 0
-                let seg = actor.segments[0] || {};
-                let waitTime = seg.waitTime || 0;
-                if (seg.syncToBoat && state.boot.length > 1 && seg.boatTriggerDist !== undefined) {
-                    let boatSpeed = parseFloat(document.getElementById('boatSpeed').value) || 6;
-                    let boatTimeAtTrigger = (seg.boatTriggerDist / 1000) / boatSpeed * 3600;
-                    let delay = boatTimeAtTrigger - currentTime;
-                    if (delay > 0) waitTime = delay;
-                }
-                schedule.push({ time: 0, point: actor.points[0], wait: waitTime, endWait: waitTime });
-                continue;
+        
+        // Eerste punt: start op t=0, eventueel met wachttijd
+        if (actor.points.length > 0) {
+            let seg = actor.segments[0] || {};
+            let waitTime = 0;
+            if (seg.syncToBoat && state.boot.length > 1 && seg.boatTriggerDist !== undefined) {
+                let boatSpeed = parseFloat(document.getElementById('boatSpeed').value) || 6;
+                let boatTimeAtTrigger = (seg.boatTriggerDist / 1000) / boatSpeed * 3600;
+                let delay = boatTimeAtTrigger - currentTime;
+                if (delay > 0) waitTime = delay;
+            } else {
+                waitTime = seg.waitTime || 0;
             }
-            let prev = actor.points[i - 1], curr = actor.points[i];
+            schedule.push({ time: 0, point: actor.points[0], wait: waitTime, endWait: waitTime });
+        }
+        
+        // Loop door de resterende punten
+        for (let i = 1; i < actor.points.length; i++) {
+            let prev = actor.points[i - 1];
+            let curr = actor.points[i];
             let d = dist(prev, curr);
+            
+            // Haal het segment op dat hoort bij de reis van prev naar curr
+            // Dit is segment index i-1 (want segmenten zijn tussen punten)
             let seg = actor.segments[i - 1] || {};
             let speed = seg.speed || actor.defaultSpeed || 5;
             let travelTime = (d / 1000) / speed * 3600;
-            // Reis eerst naar het punt
-            currentTime += travelTime;
-            // Check dan voor wachttijd/trigger OP dit punt (voor het volgende segment)
-            // Standaard wachttijd is 0 seconden
+            
+            // Start reistijd NA de wachttijd van het vorige punt
+            let prevEndWait = schedule.length > 0 ? schedule[schedule.length - 1].endWait : 0;
+            let arrivalTime = prevEndWait + travelTime;
+            
+            // Check voor wachttijd OP dit punt (voor het VOLGENDE segment)
             let waitTime = 0;
             if (i < actor.segments.length) {
                 let nextSeg = actor.segments[i] || {};
-                waitTime = nextSeg.waitTime || 0;
                 if (nextSeg.syncToBoat && state.boot.length > 1 && nextSeg.boatTriggerDist !== undefined) {
                     let boatSpeed = parseFloat(document.getElementById('boatSpeed').value) || 6;
                     let boatTimeAtTrigger = (nextSeg.boatTriggerDist / 1000) / boatSpeed * 3600;
-                    let delay = boatTimeAtTrigger - currentTime;
+                    let delay = boatTimeAtTrigger - arrivalTime;
                     if (delay > 0) waitTime = delay;
+                } else {
+                    waitTime = nextSeg.waitTime || 0;
                 }
             }
-            schedule.push({ time: currentTime, point: curr, wait: waitTime, endWait: currentTime + waitTime });
+            
+            schedule.push({ time: arrivalTime, point: curr, wait: waitTime, endWait: arrivalTime + waitTime });
         }
+        
         return schedule;
     }
 
