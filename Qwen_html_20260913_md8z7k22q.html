@@ -891,17 +891,47 @@
         map.getContainer().style.cursor = '';
     }
 
+    // Bereken de afstand langs de bootroute vanaf het startpunt tot een gegeven punt
+    function calculateDistanceAlongRoute(route, latlng) {
+        if (route.length < 2) return 0;
+        let minDist = Infinity;
+        let bestAccDist = 0;
+        let accDist = 0;
+        
+        for (let i = 1; i < route.length; i++) {
+            let p1 = route[i - 1], p2 = route[i];
+            let segLen = dist(p1, p2);
+            let x = latlng.lng - p1.lng, y = latlng.lat - p1.lat;
+            let dx = p2.lng - p1.lng, dy = p2.lat - p1.lat;
+            let t = Math.max(0, Math.min(1, (x * dx + y * dy) / (dx * dx + dy * dy)));
+            let projLat = p1.lat + t * dy, projLng = p1.lng + t * dx;
+            let dToTarget = dist(latlng, L.latLng(projLat, projLng));
+            
+            if (dToTarget < minDist) {
+                minDist = dToTarget;
+                bestAccDist = accDist + t * segLen;
+            }
+            accDist += segLen;
+        }
+        return bestAccDist;
+    }
+
     map.on('click', (e) => {
         // Trigger plaatsen voor actor route segmenten (vanuit het menu)
         if (state.triggerMode && state.pendingTriggerActorId && state.pendingTriggerSegmentIndex !== null) {
             let actor = state.actors.find(a => a.id === state.pendingTriggerActorId);
-            if (actor && actor.points.length > 1) {
+            if (actor && state.boot.length > 1) {
                 saveState();
-                insertPointIntoRoute(actor.points, e.latlng);
-                // Voeg een segment toe met de juiste instellingen
-                while (actor.segments.length < actor.points.length - 1) {
-                    actor.segments.push({ speed: actor.defaultSpeed || 5, type: actor.defaultType || 'walk', waitTime: 0, syncToBoat: false, boatTriggerDist: 0 });
+                // Bereken de afstand langs de bootroute waar geklikt is
+                let triggerDist = calculateDistanceAlongRoute(state.boot, e.latlng);
+                
+                // Sla de trigger afstand op in het segment, zonder de actor route te wijzigen
+                if (actor.segments[state.pendingTriggerSegmentIndex]) {
+                    actor.segments[state.pendingTriggerSegmentIndex].boatTriggerDist = triggerDist;
+                    actor.segments[state.pendingTriggerSegmentIndex].syncToBoat = true;
+                    actor.segments[state.pendingTriggerSegmentIndex].waitTime = 0;
                 }
+                
                 disableTriggerPlacement();
                 fullRedraw();
                 renderActorEditor();
@@ -1198,7 +1228,7 @@
                     <div class="border-t border-slate-200 pt-2 mt-2">
                         <div class="flex items-center gap-2 mb-2">
                             <input type="radio" name="trigger_type_${i}" id="trigger_${i}" ${!seg.syncToBoat && seg.waitTime === 0 ? 'checked' : ''} 
-                                onchange="saveState();let a=state.actors.find(x=>x.id==='${actor.id}');a.segments[${i-1}].syncToBoat=false;a.segments[${i-1}].waitTime=0;enableTriggerPlacement('${actor.id}', ${i-1});updateUI();autoSave();"
+                                onchange="saveState();let a=state.actors.find(x=>x.id==='${actor.id}');a.segments[${i-1}].syncToBoat=false;a.segments[${i-1}].waitTime=0;a.segments[${i-1}].boatTriggerDist=0;enableTriggerPlacement('${actor.id}', ${i-1});updateUI();autoSave();"
                                 class="rounded text-indigo-600 focus:ring-indigo-500">
                             <label for="trigger_${i}" class="text-xs font-medium text-slate-700 cursor-pointer">Trigger</label>
                             
@@ -1208,11 +1238,19 @@
                             <label for="wait_${i}" class="text-xs font-medium text-slate-700 cursor-pointer">Wachttijd</label>
                         </div>
                         ${!seg.syncToBoat && seg.waitTime === 0 ? `
-                        <p class="text-[10px] text-slate-500 italic mb-2">Klik op de route waar je de trigger wilt plaatsen.</p>
+                        <p class="text-[10px] text-slate-500 italic mb-2">Klik op de bootroute waar je de trigger wilt plaatsen.</p>
                         <button onclick="enableTriggerPlacement('${actor.id}', ${i-1})" class="w-full py-1.5 px-3 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium rounded-lg transition-colors flex items-center justify-center gap-1">
                             <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
-                            Klik op route voor trigger
+                            Klik op bootroute voor trigger
                         </button>
+                        ` : `
+                        ${seg.syncToBoat ? `
+                        <div class="mb-2">
+                            <label class="text-[10px] text-slate-500 block mb-1">Trigger afstand langs route (m)</label>
+                            <input type="number" min="0" step="5" value="${Math.round(seg.boatTriggerDist || 0)}" 
+                                onchange="saveState();let a=state.actors.find(x=>x.id==='${actor.id}');a.segments[${i-1}].boatTriggerDist=parseFloat(this.value);updateUI();autoSave();"
+                                class="w-full border border-slate-300 rounded px-2 py-1.5 text-sm focus:ring-1 focus:ring-indigo-500 outline-none input-modern">
+                        </div>
                         ` : `
                         <div class="mb-2">
                             <label class="text-[10px] text-slate-500 block mb-1">Wachttijd (seconden)</label>
@@ -1220,6 +1258,7 @@
                                 onchange="saveState();let a=state.actors.find(x=>x.id==='${actor.id}');a.segments[${i-1}].syncToBoat=false;a.segments[${i-1}].waitTime=parseFloat(this.value);updateUI();autoSave();"
                                 class="w-full border border-slate-300 rounded px-2 py-1.5 text-sm focus:ring-1 focus:ring-indigo-500 outline-none input-modern">
                         </div>
+                        `}
                         `}
                     </div>
                 </div>
