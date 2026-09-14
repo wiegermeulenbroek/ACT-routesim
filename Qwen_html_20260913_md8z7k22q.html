@@ -818,6 +818,7 @@
                     radius: 12, color: '#ffffff', fillColor: '#3b82f6', fillOpacity: 1, weight: 3
                 }).addTo(simLayer);
                 
+                // Alleen de eerste cirkel met pulsatie-effect
                 L.circleMarker(boatPos, {
                     radius: 12, color: '#3b82f6', fillColor: '#3b82f6', fillOpacity: 0.3, weight: 0
                 }).addTo(simLayer);
@@ -892,6 +893,30 @@
     }
 
     map.on('click', (e) => {
+        // Trigger plaatsen voor actor route segmenten
+        if (state.triggerMode && state.selectedActorId) {
+            let actor = state.actors.find(a => a.id === state.selectedActorId);
+            if (actor && actor.points.length > 1) {
+                // Vind het dichtstbijzijnde segment en voeg triggerpunt toe
+                saveState();
+                insertPointIntoRoute(actor.points, e.latlng);
+                // Voeg ook een segment toe met de juiste instellingen
+                // Dit wordt automatisch gedaan door de logica in insertPointIntoRoute
+                // We moeten wel zorgen dat er genoeg segments zijn
+                while (actor.segments.length < actor.points.length - 1) {
+                    actor.segments.push({ speed: actor.defaultSpeed || 5, type: actor.defaultType || 'walk', waitTime: 0, syncToBoat: false, boatTriggerDist: 0 });
+                }
+                state.triggerMode = false;
+                map.getContainer().style.cursor = '';
+                document.getElementById('triggerModeBtn').classList.remove('btn-primary', 'text-white');
+                document.getElementById('triggerModeBtn').classList.add('bg-slate-100', 'text-slate-700');
+                fullRedraw();
+                renderActorEditor();
+                autoSave();
+                return;
+            }
+        }
+        
         if (state.triggerMode && state.boot.length > 1) {
             saveState();
             insertPointIntoRoute(state.boot, e.latlng);
@@ -1090,6 +1115,23 @@
         `).join('');
     }
 
+    function updateActorSpeedForType(actor, type) {
+        let speeds = { 'walk': 5, 'run': 12, 'bike': 15, 'car': 30 };
+        actor.defaultSpeed = speeds[type] || 5;
+        // Update ook alle segmenten naar het nieuwe type en snelheid
+        actor.segments.forEach(seg => {
+            seg.type = type;
+            seg.speed = speeds[type] || 5;
+        });
+    }
+
+    function updateActorSegmentSpeedForType(actor, segmentIndex, type) {
+        let speeds = { 'walk': 5, 'run': 12, 'bike': 15, 'car': 30 };
+        if (actor.segments[segmentIndex]) {
+            actor.segments[segmentIndex].speed = speeds[type] || 5;
+        }
+    }
+
     function renderActorEditor() {
         let container = document.getElementById('actorEditor');
         let actor = state.actors.find(a => a.id === state.selectedActorId);
@@ -1146,24 +1188,23 @@
                     </div>
                     <div class="border-t border-slate-200 pt-2 mt-2">
                         <div class="flex items-center gap-2 mb-2">
-                            <input type="checkbox" id="sync_${i}" ${seg.syncToBoat ? 'checked' : ''} 
-                                onchange="saveState();let a=state.actors.find(x=>x.id==='${actor.id}');a.segments[${i-1}].syncToBoat=this.checked;updateUI();autoSave();"
+                            <input type="radio" name="trigger_type_${i}" id="trigger_${i}" ${!seg.syncToBoat && seg.waitTime === 0 ? 'checked' : ''} 
+                                onchange="saveState();let a=state.actors.find(x=>x.id==='${actor.id}');a.segments[${i-1}].syncToBoat=false;a.segments[${i-1}].waitTime=0;updateUI();autoSave();"
                                 class="rounded text-indigo-600 focus:ring-indigo-500">
-                            <label for="sync_${i}" class="text-xs font-medium text-indigo-700 cursor-pointer">Wacht tot boot hier is</label>
+                            <label for="trigger_${i}" class="text-xs font-medium text-slate-700 cursor-pointer">Trigger</label>
+                            
+                            <input type="radio" name="trigger_type_${i}" id="wait_${i}" ${seg.syncToBoat || seg.waitTime > 0 ? 'checked' : ''} 
+                                onchange="saveState();let a=state.actors.find(x=>x.id==='${actor.id}');if(a.segments[${i-1}].waitTime===0){a.segments[${i-1}].waitTime=10;}updateUI();autoSave();"
+                                class="ml-3 rounded text-indigo-600 focus:ring-indigo-500">
+                            <label for="wait_${i}" class="text-xs font-medium text-slate-700 cursor-pointer">Wachttijd</label>
                         </div>
-                        ${seg.syncToBoat ? `
-                        <div class="mb-2">
-                            <label class="text-[10px] text-slate-500 block mb-1">Afstand langs bootroute (m):</label>
-                            <input type="number" min="0" step="10" value="${Math.round(seg.boatTriggerDist || 0)}" 
-                                onchange="saveState();let a=state.actors.find(x=>x.id==='${actor.id}');a.segments[${i-1}].boatTriggerDist=parseFloat(this.value);updateUI();autoSave();"
-                                class="w-full border border-slate-300 rounded px-2 py-1.5 text-sm bg-white input-modern">
-                            <p class="text-[10px] text-slate-500 mt-1 italic">Gebruik "Trigger plaatsen" om op de bootroute te klikken.</p>
-                        </div>
+                        ${!seg.syncToBoat && seg.waitTime === 0 ? `
+                        <p class="text-[10px] text-slate-500 italic mb-2">Klik op de route waar je de trigger wilt plaatsen.</p>
                         ` : `
                         <div class="mb-2">
-                            <label class="text-[10px] text-slate-500 block mb-1">Handmatige wachttijd (seconden)</label>
+                            <label class="text-[10px] text-slate-500 block mb-1">Wachttijd (seconden)</label>
                             <input type="number" min="0" step="5" value="${seg.waitTime || 0}" 
-                                onchange="saveState();let a=state.actors.find(x=>x.id==='${actor.id}');a.segments[${i-1}].waitTime=parseFloat(this.value);updateUI();autoSave();"
+                                onchange="saveState();let a=state.actors.find(x=>x.id==='${actor.id}');a.segments[${i-1}].syncToBoat=false;a.segments[${i-1}].waitTime=parseFloat(this.value);updateUI();autoSave();"
                                 class="w-full border border-slate-300 rounded px-2 py-1.5 text-sm focus:ring-1 focus:ring-indigo-500 outline-none input-modern">
                         </div>
                         `}
