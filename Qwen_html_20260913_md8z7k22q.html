@@ -167,6 +167,24 @@
                 <div id="songList" class="mt-3 space-y-2"></div>
             </div>
 
+            <div class="p-4 border-b border-slate-100">
+                <h3 class="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-3">Zichtbaarheid</h3>
+                <div class="space-y-2">
+                    <label class="flex items-center gap-2 cursor-pointer p-2 rounded hover:bg-slate-100 transition-colors">
+                        <input type="checkbox" ${visibilities.showBootRoutePoints ? 'checked' : ''} onchange="visibilities.showBootRoutePoints = this.checked; fullRedraw();" class="rounded text-indigo-600 focus:ring-indigo-500">
+                        <span class="text-sm text-slate-700">Bootroute punten met nummers</span>
+                    </label>
+                    <label class="flex items-center gap-2 cursor-pointer p-2 rounded hover:bg-slate-100 transition-colors">
+                        <input type="checkbox" ${visibilities.showActorRoutePoints ? 'checked' : ''} onchange="visibilities.showActorRoutePoints = this.checked; fullRedraw();" class="rounded text-indigo-600 focus:ring-indigo-500">
+                        <span class="text-sm text-slate-700">Acteur route punten</span>
+                    </label>
+                    <label class="flex items-center gap-2 cursor-pointer p-2 rounded hover:bg-slate-100 transition-colors">
+                        <input type="checkbox" ${visibilities.showTriggers ? 'checked' : ''} onchange="visibilities.showTriggers = this.checked; fullRedraw();" class="rounded text-indigo-600 focus:ring-indigo-500">
+                        <span class="text-sm text-slate-700">Triggers</span>
+                    </label>
+                </div>
+            </div>
+
             <div class="p-4 flex-1">
                 <div class="flex items-center justify-between mb-3">
                     <h3 class="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Acteurs</h3>
@@ -280,6 +298,13 @@
         fullRedraw();
         autoSave();
     }
+
+    // Visibiliteit instellingen voor route elementen
+    let visibilities = {
+        showBootRoutePoints: true,
+        showTriggers: true,
+        showActorRoutePoints: true
+    };
 
     const PROJECTS_KEY = 'amsterdam_planner_projects_v3'; // Versie verhoogd voor schone start
     const CURRENT_PROJECT_KEY = 'amsterdam_planner_current_v3';
@@ -501,7 +526,7 @@
         let currentTime = 0;
         for (let i = 0; i < actor.points.length; i++) {
             if (i === 0) {
-                // Check voor wachttijd/trigger op eerste segment
+                // Check voor wachttijd/trigger op eerste segment - standaard is waitTime nu 0
                 let seg = actor.segments[0] || {};
                 let waitTime = seg.waitTime || 0;
                 if (seg.syncToBoat && state.boot.length > 1 && seg.boatTriggerDist !== undefined) {
@@ -521,6 +546,7 @@
             // Reis eerst naar het punt
             currentTime += travelTime;
             // Check dan voor wachttijd/trigger OP dit punt (voor het volgende segment)
+            // Standaard wachttijd is 0 seconden
             let waitTime = 0;
             if (i < actor.segments.length) {
                 let nextSeg = actor.segments[i] || {};
@@ -541,18 +567,20 @@
         let schedule = getActorSchedule(actor);
         if (schedule.length === 0) return actor.points[0];
         
-        // Eerst controleren of we in een wachttijd fase zitten (VOOR het bewegen naar volgend punt)
+        // Loop door de events en vind de juiste positie
         for (let i = 0; i < schedule.length; i++) {
             let ev = schedule[i];
-            // Als tijd <= endWait van dit event, dan zijn we nog aan het wachten op dit punt
-            if (time <= ev.endWait) {
+            
+            // Als tijd binnen de wachttijd van dit punt valt, blijf hier
+            if (time >= ev.time && time <= ev.endWait) {
                 return ev.point;
             }
-            // Als we voorbij de wachttijd zijn, check of we onderweg zijn naar het volgende punt
+            
+            // Als we na de wachttijd zijn en onderweg naar volgend punt
             if (i < schedule.length - 1) {
                 let nextEv = schedule[i + 1];
-                // Als tijd tussen endWait van huidige punt en time van volgende punt ligt
-                if (time >= ev.endWait && time <= nextEv.time) {
+                // Check of we onderweg zijn van dit punt naar het volgende
+                if (time > ev.endWait && time < nextEv.time) {
                     let ratio = (time - ev.endWait) / (nextEv.time - ev.endWait);
                     return L.latLng(
                         ev.point.lat + (nextEv.point.lat - ev.point.lat) * ratio,
@@ -588,84 +616,92 @@
         actorLayer.clearLayers();
         musicLayer.clearLayers();
 
+        // Teken bootroute lijn altijd
         if (state.boot.length > 1) {
             L.polyline(state.boot, { color: '#1e293b', weight: 5, opacity: 0.8 }).addTo(routeLayer);
-            state.boot.forEach((p, i) => {
-                // AANGEPAST: Gebruik L.marker met divIcon in plaats van circleMarker voor betere sleep-ondersteuning
-                let marker = L.marker(p, {
-                    icon: L.divIcon({
-                        className: 'route-point-marker',
-                        html: `<div style="width: 18px; height: 18px; background-color: #ffffff; border: 3px solid #3b82f6; border-radius: 50%; box-shadow: 0 2px 6px rgba(0,0,0,0.3); position: relative;">
-                                <div class="route-point-delete-btn" onclick="deleteRoutePoint(event, ${i}, 'boot')">
-                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M18 6L6 18M6 6l12 12"/></svg>
-                               </div>
-                               </div>`,
-                        iconSize: [18, 18],
-                        iconAnchor: [9, 9]
-                    }),
-                    draggable: true,
-                    zIndexOffset: 1000
-                }).addTo(routeLayer);
-                
-                marker.bindTooltip(i === 0 ? 'START' : (i === state.boot.length - 1 ? 'EINDE' : `Punt ${i + 1}`), {
-                    permanent: true, direction: 'top', className: 'bg-white px-2 py-1 text-xs font-bold rounded border-2 border-blue-400 shadow-md', offset: [0, -12]
-                });
+            
+            // Teken alleen bootroute punten als visibilities.showBootRoutePoints true is
+            if (visibilities.showBootRoutePoints) {
+                state.boot.forEach((p, i) => {
+                    let marker = L.marker(p, {
+                        icon: L.divIcon({
+                            className: 'route-point-marker',
+                            html: `<div style="width: 18px; height: 18px; background-color: #ffffff; border: 3px solid #3b82f6; border-radius: 50%; box-shadow: 0 2px 6px rgba(0,0,0,0.3); position: relative;">
+                                    <div class="route-point-delete-btn" onclick="deleteRoutePoint(event, ${i}, 'boot')">
+                                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M18 6L6 18M6 6l12 12"/></svg>
+                                   </div>
+                                   </div>`,
+                            iconSize: [18, 18],
+                            iconAnchor: [9, 9]
+                        }),
+                        draggable: true,
+                        zIndexOffset: 1000
+                    }).addTo(routeLayer);
+                    
+                    marker.bindTooltip(i === 0 ? 'START' : (i === state.boot.length - 1 ? 'EINDE' : `Punt ${i + 1}`), {
+                        permanent: true, direction: 'top', className: 'bg-white px-2 py-1 text-xs font-bold rounded border-2 border-blue-400 shadow-md', offset: [0, -12]
+                    });
 
-                marker.on('dragstart', () => { 
-                    map.dragging.disable(); 
+                    marker.on('dragstart', () => { 
+                        map.dragging.disable(); 
+                    });
+                    marker.on('dragend', (e) => {
+                        map.dragging.enable();
+                        saveState();
+                        state.boot[i] = e.target.getLatLng();
+                        fullRedraw();
+                        autoSave();
+                    });
+                    marker.on('dblclick', (e) => {
+                        L.DomEvent.stopPropagation(e);
+                        if (i === 0 || i === state.boot.length - 1) return;
+                        deleteRoutePoint(null, i, 'boot');
+                    });
                 });
-                marker.on('dragend', (e) => {
-                    map.dragging.enable();
-                    saveState();
-                    state.boot[i] = e.target.getLatLng();
-                    fullRedraw();
-                    autoSave();
-                });
-                marker.on('dblclick', (e) => {
-                    L.DomEvent.stopPropagation(e);
-                    if (i === 0 || i === state.boot.length - 1) return;
-                    deleteRoutePoint(null, i, 'boot');
-                });
-            });
+            }
         }
 
+        // Teken acteur routes en punten
         state.actors.forEach(actor => {
             if (actor.points.length > 1) {
                 L.polyline(actor.points, { color: actor.color, weight: 4, dashArray: '8, 6', opacity: 0.7 }).addTo(actorLayer);
             }
-            actor.points.forEach((p, i) => {
-                // AANGEPAST: Gebruik L.marker met divIcon in plaats van circleMarker voor betere sleep-ondersteuning
-                let marker = L.marker(p, {
-                    icon: L.divIcon({
-                        className: 'route-point-marker',
-                        html: `<div style="width: 18px; height: 18px; background-color: #ffffff; border: 3px solid ${actor.color}; border-radius: 50%; box-shadow: 0 2px 6px rgba(0,0,0,0.3); position: relative;">
-                                <div class="route-point-delete-btn" onclick="deleteRoutePoint(event, ${i}, 'actor', '${actor.id}')">
-                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M18 6L6 18M6 6l12 12"/></svg>
-                               </div>
-                               </div>`,
-                        iconSize: [18, 18],
-                        iconAnchor: [9, 9]
-                    }),
-                    draggable: true,
-                    zIndexOffset: 1000
-                }).addTo(actorLayer);
-                
-                marker.on('dragstart', () => { 
-                    map.dragging.disable(); 
+            
+            // Teken alleen acteur route punten als visibilities.showActorRoutePoints true is
+            if (visibilities.showActorRoutePoints) {
+                actor.points.forEach((p, i) => {
+                    let marker = L.marker(p, {
+                        icon: L.divIcon({
+                            className: 'route-point-marker',
+                            html: `<div style="width: 18px; height: 18px; background-color: #ffffff; border: 3px solid ${actor.color}; border-radius: 50%; box-shadow: 0 2px 6px rgba(0,0,0,0.3); position: relative;">
+                                    <div class="route-point-delete-btn" onclick="deleteRoutePoint(event, ${i}, 'actor', '${actor.id}')">
+                                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M18 6L6 18M6 6l12 12"/></svg>
+                                   </div>
+                                   </div>`,
+                            iconSize: [18, 18],
+                            iconAnchor: [9, 9]
+                        }),
+                        draggable: true,
+                        zIndexOffset: 1000
+                    }).addTo(actorLayer);
+                    
+                    marker.on('dragstart', () => { 
+                        map.dragging.disable(); 
+                    });
+                    marker.on('dragend', (e) => {
+                        map.dragging.enable();
+                        saveState();
+                        actor.points[i] = e.target.getLatLng();
+                        fullRedraw();
+                        autoSave();
+                    });
+                    marker.on('dblclick', (e) => {
+                        L.DomEvent.stopPropagation(e);
+                        if (i === 0 || i === actor.points.length - 1) return;
+                        deleteRoutePoint(null, i, 'actor', actor.id);
+                    });
                 });
-                marker.on('dragend', (e) => {
-                    map.dragging.enable();
-                    saveState();
-                    actor.points[i] = e.target.getLatLng();
-                    fullRedraw();
-                    autoSave();
-                });
-                marker.on('dblclick', (e) => {
-                    L.DomEvent.stopPropagation(e);
-                    if (i === 0 || i === actor.points.length - 1) return;
-                    deleteRoutePoint(null, i, 'actor', actor.id);
-                });
-            });
+            }
         });
 
         if (state.boot.length > 1 && state.songs.length > 0) {
@@ -742,6 +778,18 @@
         renderSongList();
         renderActorList();
         renderActorEditor();
+        
+        // Update visibility checkboxes state
+        const checkboxes = document.querySelectorAll('input[type="checkbox"]');
+        checkboxes.forEach(cb => {
+            if (cb.getAttribute('onchange')?.includes('visibilities.showBootRoutePoints')) {
+                cb.checked = visibilities.showBootRoutePoints;
+            } else if (cb.getAttribute('onchange')?.includes('visibilities.showActorRoutePoints')) {
+                cb.checked = visibilities.showActorRoutePoints;
+            } else if (cb.getAttribute('onchange')?.includes('visibilities.showTriggers')) {
+                cb.checked = visibilities.showTriggers;
+            }
+        });
     }
 
     function updateTimeline() {
@@ -1179,6 +1227,7 @@
     function updateActorSpeedForType(actor, type) {
         let speeds = { 'walk': 5, 'run': 12, 'bike': 15, 'car': 30 };
         actor.defaultSpeed = speeds[type] || 5;
+        actor.defaultType = type;
         // Update ook alle segmenten naar het nieuwe type en snelheid
         actor.segments.forEach(seg => {
             seg.type = type;
@@ -1189,6 +1238,7 @@
     function updateActorSegmentSpeedForType(actor, segmentIndex, type) {
         let speeds = { 'walk': 5, 'run': 12, 'bike': 15, 'car': 30 };
         if (actor.segments[segmentIndex]) {
+            actor.segments[segmentIndex].type = type;
             actor.segments[segmentIndex].speed = speeds[type] || 5;
         }
     }
