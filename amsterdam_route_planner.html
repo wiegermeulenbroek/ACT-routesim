@@ -817,11 +817,20 @@
     }
 
     function updateUI() {
+        // Save scroll positions before re-rendering
+        const rightPanel = document.getElementById('right-panel');
+        const savedScrollTop = rightPanel ? rightPanel.scrollTop : 0;
+        
         document.getElementById('totalDistance').textContent = routeDist(state.boot) < 1000 ? Math.round(routeDist(state.boot)) + ' m' : (routeDist(state.boot) / 1000).toFixed(2) + ' km';
         document.getElementById('totalTime').textContent = formatTime(boatTime());
         renderSongList();
         renderActorList();
         renderActorEditor();
+        
+        // Restore scroll position after rendering
+        if (rightPanel) {
+            rightPanel.scrollTop = savedScrollTop;
+        }
         
         // Update visibility checkboxes state
         const checkboxes = document.querySelectorAll('input[type="checkbox"]');
@@ -1231,6 +1240,7 @@
                         duration: duration, 
                         startTime: state.simTime > 0 ? state.simTime : 0,
                         color,
+                        dataUrl: audioUrl,
                         url: audioUrl
                     });
                     loadedCount++;
@@ -1455,7 +1465,7 @@
                             <label for="trigger_${i}" class="text-xs font-medium text-slate-700 cursor-pointer">Trigger</label>
                             
                             <input type="radio" name="trigger_type_${i}" id="wait_${i}" ${seg.syncToBoat || seg.waitTime > 0 ? 'checked' : ''} 
-                                onchange="saveState();let a=state.actors.find(x=>x.id==='${actor.id}');if(a.segments[${i-1}].waitTime===0){a.segments[${i-1}].waitTime=0;}disableTriggerPlacement();updateUI();autoSave();"
+                                onchange="saveState();let a=state.actors.find(x=>x.id==='${actor.id}');if(a.segments[${i-1}].waitTime===0){a.segments[${i-1}].waitTime=60;}disableTriggerPlacement();updateUI();autoSave();"
                                 class="ml-3 rounded text-indigo-600 focus:ring-indigo-500">
                             <label for="wait_${i}" class="text-xs font-medium text-slate-700 cursor-pointer">Wachttijd</label>
                         </div>
@@ -1474,11 +1484,19 @@
                                 class="w-full border border-slate-300 rounded px-2 py-1.5 text-sm focus:ring-1 focus:ring-indigo-500 outline-none input-modern">
                         </div>
                         ` : `
-                        <div class="mb-2">
-                            <label class="text-[10px] text-slate-500 block mb-1">Wachttijd (seconden)</label>
-                            <input type="number" min="0" step="5" value="${seg.waitTime || 0}" 
-                                onchange="saveState();let a=state.actors.find(x=>x.id==='${actor.id}');a.segments[${i-1}].syncToBoat=false;a.segments[${i-1}].waitTime=parseFloat(this.value);updateUI();autoSave();"
-                                class="w-full border border-slate-300 rounded px-2 py-1.5 text-sm focus:ring-1 focus:ring-indigo-500 outline-none input-modern">
+                        <div class="grid grid-cols-2 gap-2 mb-2">
+                            <div>
+                                <label class="text-[10px] text-slate-500 block mb-1">Minuten</label>
+                                <input type="number" min="0" value="${Math.floor((seg.waitTime || 0) / 60)}" 
+                                    onchange="saveState();let a=state.actors.find(x=>x.id==='${actor.id}');let mins=parseInt(this.value)||0;let secsEl=document.getElementById('wait_secs_${i}');let secs=parseInt(secsEl.value)||0;a.segments[${i-1}].syncToBoat=false;a.segments[${i-1}].waitTime=mins*60+secs;updateUI();autoSave();"
+                                    class="w-full border border-slate-300 rounded px-2 py-1.5 text-sm focus:ring-1 focus:ring-indigo-500 outline-none input-modern">
+                            </div>
+                            <div>
+                                <label class="text-[10px] text-slate-500 block mb-1">Seconden</label>
+                                <input type="number" id="wait_secs_${i}" min="0" max="59" value="${(seg.waitTime || 0) % 60}" 
+                                    onchange="saveState();let a=state.actors.find(x=>x.id==='${actor.id}');let minsEl=document.querySelector('input[name=\'wait_mins_${i}\']');let mins=parseInt(minsEl.value)||0;let secs=parseInt(this.value)||0;a.segments[${i-1}].syncToBoat=false;a.segments[${i-1}].waitTime=mins*60+secs;updateUI();autoSave();"
+                                    class="w-full border border-slate-300 rounded px-2 py-1.5 text-sm focus:ring-1 focus:ring-indigo-500 outline-none input-modern">
+                            </div>
                         </div>
                         `}
                         `}

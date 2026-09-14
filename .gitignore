@@ -1,1 +1,1 @@
-Nothing needs to be added to .gitignore since only a single HTML file was modified and it doesn't match any of the patterns that should be ignored.
+Nothing needs to be added to .gitignore since only a single HTML file was modified and it doesn't match any of the common ignore patterns.
