@@ -64,8 +64,6 @@
         .btn-primary:active { transform: translateY(0); }
         .input-modern { transition: all 0.15s; }
         .input-modern:focus { box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.1); }
-        @keyframes pulse-ring { 0% { transform: scale(0.8); opacity: 1; } 100% { transform: scale(1.5); opacity: 0; } }
-        .pulse-ring { animation: pulse-ring 1.5s cubic-bezier(0.215, 0.61, 0.355, 1) infinite; }
     </style>
 </head>
 <body class="bg-slate-50 text-slate-800 h-screen flex flex-col overflow-hidden">
@@ -164,6 +162,11 @@
                         <input id="songDur" type="text" placeholder="Duur (bijv. 3:48)" class="flex-1 border border-slate-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 outline-none input-modern">
                         <button onclick="addSong()" class="btn-primary px-4 py-2 text-white rounded-lg text-sm font-medium shadow-sm">+</button>
                     </div>
+                    <label class="block w-full py-2 px-4 bg-gradient-to-r from-purple-500 to-indigo-600 text-white text-center rounded-lg text-sm font-semibold cursor-pointer hover:from-purple-600 hover:to-indigo-700 transition-all shadow-md">
+                        <svg class="w-4 h-4 inline-block mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"/></svg>
+                        Upload MP3/WAV
+                        <input type="file" id="musicUpload" accept="audio/*" multiple class="hidden" onchange="handleMusicUpload(event)">
+                    </label>
                 </div>
                 <p class="text-[11px] text-slate-500 mt-2 italic bg-slate-50 p-2 rounded border border-slate-200">💡 Sleep de gekleurde balk op de route om het nummer te verplaatsen.</p>
                 <div id="songList" class="mt-3 space-y-2"></div>
@@ -230,6 +233,7 @@
         boot: [],
         actors: [],
         songs: [],
+        uploadedMusic: [],
         selectedActorId: null,
         simTime: 0,
         isPlaying: false,
@@ -545,6 +549,8 @@
         let svg = '';
         if (type === 'walk') {
             svg = `<svg viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="width:14px;height:14px;"><circle cx="12" cy="5" r="2"/><path d="M12 7v5l-3 6"/><path d="M12 12l3 6"/><path d="M12 7l-4 2"/><path d="M12 7l4 2"/></svg>`;
+        } else if (type === 'run') {
+            svg = `<svg viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="width:14px;height:14px;"><circle cx="12" cy="4" r="2"/><path d="M12 6v4l-3 4"/><path d="M12 10l4 3"/><path d="M9 14l-2 6"/><path d="M16 13l2 5"/><path d="M12 6l-3-2"/><path d="M12 6l3-2"/></svg>`;
         } else if (type === 'bike') {
             svg = `<svg viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="width:14px;height:14px;"><circle cx="5" cy="18" r="3"/><circle cx="19" cy="18" r="3"/><path d="M12 18h-2l-2-6h4l2-6h3"/></svg>`;
         } else {
@@ -813,7 +819,7 @@
                 }).addTo(simLayer);
                 
                 L.circleMarker(boatPos, {
-                    radius: 12, color: '#3b82f6', fillColor: '#3b82f6', fillOpacity: 0.3, weight: 0, className: 'pulse-ring'
+                    radius: 12, color: '#3b82f6', fillColor: '#3b82f6', fillOpacity: 0.3, weight: 0
                 }).addTo(simLayer);
             }
         }
@@ -981,6 +987,53 @@
         autoSave();
     }
 
+    function handleMusicUpload(event) {
+        const files = event.target.files;
+        if (!files || files.length === 0) return;
+        
+        Array.from(files).forEach(file => {
+            const audioUrl = URL.createObjectURL(file);
+            const audio = new Audio(audioUrl);
+            audio.addEventListener('loadedmetadata', () => {
+                saveState();
+                const duration = Math.round(audio.duration);
+                const colors = ['#8b5cf6', '#ec4899', '#f59e0b', '#10b981', '#3b82f6'];
+                const color = colors[state.uploadedMusic.length % colors.length];
+                state.uploadedMusic.push({ 
+                    id: crypto.randomUUID(), 
+                    name: file.name.replace(/\.[^/.]+$/, ""), 
+                    duration: duration, 
+                    startTime: 0, 
+                    color,
+                    url: audioUrl,
+                    file: file
+                });
+                fullRedraw();
+                autoSave();
+            });
+        });
+        event.target.value = '';
+    }
+
+    function playUploadedMusic() {
+        if (state.uploadedMusic.length === 0) return;
+        
+        // Stop any currently playing audio
+        const existingAudio = document.querySelectorAll('.uploaded-audio');
+        existingAudio.forEach(a => a.remove());
+        
+        // Find which song should be playing based on current simTime
+        for (let song of state.uploadedMusic) {
+            if (state.simTime >= song.startTime && state.simTime < song.startTime + song.duration) {
+                const audio = new Audio(song.url);
+                audio.classList.add('uploaded-audio');
+                audio.currentTime = state.simTime - song.startTime;
+                audio.play().catch(e => console.log('Audio play blocked:', e));
+                break;
+            }
+        }
+    }
+
     function addActor() {
         saveState();
         let colors = ['#ef4444', '#f97316', '#84cc16', '#06b6d4', '#8b5cf6'];
@@ -1053,8 +1106,9 @@
                 </div>
                 <div>
                     <label class="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Standaard icoon</label>
-                    <select onchange="saveState();let a=state.actors.find(x=>x.id==='${actor.id}');a.defaultType=this.value;fullRedraw();autoSave();" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 outline-none bg-white input-modern">
+                    <select onchange="saveState();let a=state.actors.find(x=>x.id==='${actor.id}');a.defaultType=this.value;updateActorSpeedForType(a, this.value);fullRedraw();autoSave();" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 outline-none bg-white input-modern">
                         <option value="walk" ${actor.defaultType === 'walk' ? 'selected' : ''}>🚶 Lopen</option>
+                        <option value="run" ${actor.defaultType === 'run' ? 'selected' : ''}>🏃 Rennen</option>
                         <option value="bike" ${actor.defaultType === 'bike' ? 'selected' : ''}>🚴 Fietsen</option>
                         <option value="car" ${actor.defaultType === 'car' ? 'selected' : ''}>🚗 Auto</option>
                     </select>
@@ -1081,9 +1135,10 @@
                         </div>
                         <div>
                             <label class="text-[10px] text-slate-500 block mb-1">Type</label>
-                            <select onchange="saveState();let a=state.actors.find(x=>x.id==='${actor.id}');a.segments[${i-1}].type=this.value;fullRedraw();autoSave();"
+                            <select onchange="saveState();let a=state.actors.find(x=>x.id==='${actor.id}');a.segments[${i-1}].type=this.value;updateActorSegmentSpeedForType(a, i-1, this.value);fullRedraw();autoSave();"
                                 class="w-full border border-slate-300 rounded px-2 py-1.5 text-sm focus:ring-1 focus:ring-indigo-500 outline-none bg-white input-modern">
                                 <option value="walk" ${seg.type === 'walk' ? 'selected' : ''}>🚶 Lopen</option>
+                                <option value="run" ${seg.type === 'run' ? 'selected' : ''}>🏃 Rennen</option>
                                 <option value="bike" ${seg.type === 'bike' ? 'selected' : ''}>🚴 Fietsen</option>
                                 <option value="car" ${seg.type === 'car' ? 'selected' : ''}>🚗 Auto</option>
                             </select>
@@ -1185,9 +1240,13 @@
             btn.innerHTML = `<svg class="w-4 h-4" fill="currentColor" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg> Start`;
             btn.classList.remove('bg-gradient-to-br', 'from-amber-500', 'to-orange-600');
             btn.classList.add('btn-primary');
+            // Stop all audio when simulation ends
+            const existingAudio = document.querySelectorAll('.uploaded-audio');
+            existingAudio.forEach(a => a.remove());
         }
         updateSimulationMarkers();
         updateTimeline();
+        playUploadedMusic();
         if (state.isPlaying) requestAnimationFrame(simulationLoop);
     }
 
