@@ -530,7 +530,7 @@
         if (actor.points.length > 0) {
             let seg = actor.segments[0] || {};
             let waitTime = 0;
-            if (seg.syncToBoat && state.boot.length > 1 && seg.boatTriggerDist !== undefined) {
+            if (!seg.syncToBoat && seg.waitTime === 0 && seg.boatTriggerDist !== undefined && seg.boatTriggerDist > 0) {
                 let boatSpeed = parseFloat(document.getElementById('boatSpeed').value) || 6;
                 let boatTimeAtTrigger = (seg.boatTriggerDist / 1000) / boatSpeed * 3600;
                 let delay = boatTimeAtTrigger - currentTime;
@@ -562,7 +562,7 @@
             let waitTime = 0;
             if (i < actor.segments.length) {
                 let nextSeg = actor.segments[i] || {};
-                if (nextSeg.syncToBoat && state.boot.length > 1 && nextSeg.boatTriggerDist !== undefined) {
+                if (!nextSeg.syncToBoat && nextSeg.waitTime === 0 && nextSeg.boatTriggerDist !== undefined && nextSeg.boatTriggerDist > 0) {
                     let boatSpeed = parseFloat(document.getElementById('boatSpeed').value) || 6;
                     let boatTimeAtTrigger = (nextSeg.boatTriggerDist / 1000) / boatSpeed * 3600;
                     // Alleen wachten als de boot nog niet voorbij is
@@ -792,7 +792,7 @@
         if (visibilities.showTriggers) {
             state.actors.forEach(actor => {
                 actor.segments.forEach((seg, segIndex) => {
-                    if (seg.syncToBoat && state.boot.length > 1 && seg.boatTriggerDist !== undefined) {
+                    if (!seg.syncToBoat && seg.waitTime === 0 && seg.boatTriggerDist !== undefined && seg.boatTriggerDist > 0) {
                         let triggerPoint = pointAtDistance(state.boot, seg.boatTriggerDist);
                         if (triggerPoint) {
                             L.marker(triggerPoint, {
@@ -1039,77 +1039,6 @@
         return bestAccDist;
     }
 
-    // Dragover handler - nodig om drop te laten werken
-    map.getContainer().addEventListener('dragover', (e) => {
-        e.preventDefault();
-        e.dataTransfer.dropEffect = 'copy';
-        // Visuele feedback: voeg een class toe aan de map container
-        map.getContainer().style.cursor = 'copy';
-    });
-    
-    // Noodzakelijk voor Firefox en sommige browsers
-    map.getContainer().addEventListener('dragenter', (e) => {
-        e.preventDefault();
-        if (draggedSongId && state.boot.length >= 2) {
-            map.getContainer().style.background = 'rgba(99, 102, 241, 0.1)';
-        }
-    });
-    
-    map.getContainer().addEventListener('dragleave', (e) => {
-        map.getContainer().style.background = '';
-        map.getContainer().style.cursor = '';
-    });
-    
-    map.on('drop', (e) => {
-        e.originalEvent.preventDefault();
-        e.originalEvent.stopPropagation();
-        
-        map.getContainer().style.background = '';
-        map.getContainer().style.cursor = '';
-        
-        if (!draggedSongId || state.boot.length < 2) {
-            draggedSongId = null;
-            return;
-        }
-        
-        const song = state.uploadedMusic.find(f => f.id === draggedSongId);
-        if (!song) {
-            draggedSongId = null;
-            return;
-        }
-        
-        saveState();
-        
-        // Bereken afstand langs bootroute waar gedropt is
-        const dropDist = calculateDistanceAlongRoute(state.boot, e.latlng);
-        const totalRouteDist = getTotalRouteDistance(state.boot);
-        const boatSpeed = parseFloat(document.getElementById('boatSpeed').value) || 6;
-        const songDurationMeters = (song.duration * boatSpeed * 1000) / 3600;
-        
-        // Zorg dat het nummer binnen de route blijft
-        let startDist = Math.max(0, Math.min(dropDist, totalRouteDist));
-        let endDist = Math.min(startDist + songDurationMeters, totalRouteDist);
-        
-        // Als het nummer niet past, verschuif het startpunt
-        if (endDist - startDist < songDurationMeters) {
-            startDist = Math.max(0, endDist - songDurationMeters);
-        }
-        
-        // Voeg nieuw muzieksegment toe
-        state.songs.push({
-            id: 'song_' + Date.now(),
-            fileId: song.id,
-            name: song.name,
-            startDist: startDist,
-            endDist: endDist,
-            dataUrl: song.dataUrl,
-            duration: song.duration
-        });
-        
-        draggedSongId = null;
-        fullRedraw();
-        autoSave();
-    });
     
     map.on('click', (e) => {
         // Trigger plaatsen voor actor route segmenten (vanuit het menu)
@@ -1123,7 +1052,7 @@
                 // Sla de trigger afstand op in het segment, zonder de actor route te wijzigen
                 if (actor.segments[state.pendingTriggerSegmentIndex]) {
                     actor.segments[state.pendingTriggerSegmentIndex].boatTriggerDist = triggerDist;
-                    actor.segments[state.pendingTriggerSegmentIndex].syncToBoat = true;
+                    actor.segments[state.pendingTriggerSegmentIndex].syncToBoat = false;
                     actor.segments[state.pendingTriggerSegmentIndex].waitTime = 0;
                 }
                 
@@ -1384,6 +1313,98 @@
             event.target.style.opacity = '1';
         }, 0);
     }
+    
+    // Setup drag & drop op map container
+    function setupMapDragDrop() {
+        const mapContainer = map.getContainer();
+        
+        mapContainer.addEventListener('dragenter', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            if (draggedSongId && state.boot.length >= 2) {
+                mapContainer.style.cursor = 'copy';
+                mapContainer.style.background = 'rgba(139, 92, 246, 0.15)';
+            }
+        });
+        
+        mapContainer.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            e.dataTransfer.dropEffect = 'copy';
+            if (draggedSongId && state.boot.length >= 2) {
+                mapContainer.style.cursor = 'copy';
+                mapContainer.style.background = 'rgba(139, 92, 246, 0.15)';
+            }
+        });
+        
+        mapContainer.addEventListener('dragleave', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            // Alleen achtergrond verwijderen als we echt de map verlaten
+            const rect = mapContainer.getBoundingClientRect();
+            if (e.clientX < rect.left || e.clientX >= rect.right || e.clientY < rect.top || e.clientY >= rect.bottom) {
+                mapContainer.style.background = '';
+                mapContainer.style.cursor = '';
+            }
+        });
+        
+        mapContainer.addEventListener('drop', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            
+            mapContainer.style.background = '';
+            mapContainer.style.cursor = '';
+            
+            if (!draggedSongId || state.boot.length < 2) {
+                draggedSongId = null;
+                return;
+            }
+            
+            const song = state.uploadedMusic.find(f => f.id === draggedSongId);
+            if (!song) {
+                draggedSongId = null;
+                return;
+            }
+            
+            saveState();
+            
+            // Bereken waar op de map gedropt is
+            const point = map.containerPointToLatLng([e.offsetX, e.offsetY]);
+            
+            // Bereken afstand langs bootroute waar gedropt is
+            const dropDist = calculateDistanceAlongRoute(state.boot, point);
+            const totalRouteDist = getTotalRouteDistance(state.boot);
+            const boatSpeed = parseFloat(document.getElementById('boatSpeed').value) || 6;
+            const songDurationMeters = (song.duration * boatSpeed * 1000) / 3600;
+            
+            // Zorg dat het nummer binnen de route blijft
+            let startDist = Math.max(0, Math.min(dropDist, totalRouteDist));
+            let endDist = Math.min(startDist + songDurationMeters, totalRouteDist);
+            
+            // Als het nummer niet past, verschuif het startpunt
+            if (endDist - startDist < songDurationMeters) {
+                startDist = Math.max(0, endDist - songDurationMeters);
+            }
+            
+            // Voeg nieuw muzieksegment toe
+            state.songs.push({
+                id: 'song_' + Date.now(),
+                fileId: song.id,
+                name: song.name,
+                startDist: startDist,
+                endDist: endDist,
+                dataUrl: song.dataUrl,
+                duration: song.duration
+            });
+            
+            draggedSongId = null;
+            fullRedraw();
+            autoSave();
+        });
+    }
+    
+    // Roep setup aan na map initialisatie
+    setTimeout(setupMapDragDrop, 100);
 
     function stopAllAudio() {
         const existingAudio = document.querySelectorAll('.uploaded-audio');
@@ -1493,7 +1514,7 @@
                             <label for="geen_${i}" class="text-xs font-medium text-slate-700 cursor-pointer">Geen</label>
                             
                             <input type="radio" name="trigger_type_${i}" id="trigger_${i}" ${!seg.syncToBoat && seg.waitTime === 0 && seg.boatTriggerDist ? 'checked' : ''} 
-                                onchange="saveState();let a=state.actors.find(x=>x.id==='${actor.id}');a.segments[${i-1}].syncToBoat=false;a.segments[${i-1}].waitTime=0;a.segments[${i-1}].boatTriggerDist=0;enableTriggerPlacement('${actor.id}', ${i-1});updateUI();autoSave();"
+                                onchange="saveState();let a=state.actors.find(x=>x.id==='${actor.id}');a.segments[${i-1}].syncToBoat=false;a.segments[${i-1}].waitTime=0;enableTriggerPlacement('${actor.id}', ${i-1});updateUI();autoSave();"
                                 class="ml-3 rounded text-indigo-600 focus:ring-indigo-500">
                             <label for="trigger_${i}" class="text-xs font-medium text-slate-700 cursor-pointer">Trigger</label>
                             
