@@ -1,1 +1,1 @@
-(amsterdam_route_planner.html is a source file, and there are no build artifacts, dependencies, or temp files in the changes)
+Nothing needs to be added to .gitignore since only a single HTML file was modified and it doesn't match any of the patterns that should be ignored.

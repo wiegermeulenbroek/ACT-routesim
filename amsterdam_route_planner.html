@@ -1030,6 +1030,50 @@
         return bestAccDist;
     }
 
+    // Drop handler voor muziekbestanden op de map
+    map.on('drop', (e) => {
+        e.originalEvent.preventDefault();
+        
+        if (!draggedSongId || state.boot.length < 2) {
+            draggedSongId = null;
+            return;
+        }
+        
+        const song = state.uploadedMusic.find(f => f.id === draggedSongId);
+        if (!song) {
+            draggedSongId = null;
+            return;
+        }
+        
+        saveState();
+        
+        // Bereken afstand langs bootroute waar gedropt is
+        const dropDist = calculateDistanceAlongRoute(state.boot, e.latlng);
+        const totalRouteDist = getTotalRouteDistance(state.boot);
+        const songDurationMeters = (song.duration * (parseFloat(document.getElementById('boatSpeed').value) || 6) * 1000) / 3600;
+        
+        // Voeg nieuw muzieksegment toe
+        state.songs.push({
+            id: 'song_' + Date.now(),
+            fileId: song.id,
+            name: song.name,
+            startDist: dropDist,
+            endDist: Math.min(dropDist + songDurationMeters, totalRouteDist),
+            dataUrl: song.dataUrl,
+            duration: song.duration
+        });
+        
+        draggedSongId = null;
+        fullRedraw();
+        autoSave();
+    });
+    
+    // Dragover handler - nodig om drop te laten werken
+    map.getContainer().addEventListener('dragover', (e) => {
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'copy';
+    });
+    
     map.on('click', (e) => {
         // Trigger plaatsen voor actor route segmenten (vanuit het menu)
         if (state.triggerMode && state.pendingTriggerActorId && state.pendingTriggerSegmentIndex !== null) {
@@ -1267,9 +1311,10 @@
         // Render uploaded files list
         let uploadedContainer = document.getElementById('uploadedFilesList');
         if (state.uploadedMusic && state.uploadedMusic.length > 0) {
-            uploadedContainer.innerHTML = `<h4 class="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-2">Geüploade Bestanden</h4>` + 
+            uploadedContainer.innerHTML = `<h4 class="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-2">Geüploade Bestanden (sleep naar route)</h4>` + 
                 state.uploadedMusic.map(f => `
-                    <div class="flex items-center justify-between bg-slate-50 p-2.5 rounded-lg border border-slate-200 hover:border-slate-300 transition-colors">
+                    <div draggable="true" ondragstart="handleSongDragStart(event, '${f.id}')" 
+                         class="flex items-center justify-between bg-slate-50 p-2.5 rounded-lg border border-slate-200 hover:border-purple-300 hover:bg-purple-50 cursor-grab active:cursor-grabbing transition-colors">
                         <div class="flex items-center gap-2">
                             <svg class="w-4 h-4 text-purple-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19V6l12-3v13M9 19c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zm12-3c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zM9 10l12-3"/></svg>
                             <div>
@@ -1277,7 +1322,7 @@
                                 <div class="text-[10px] text-slate-500">${formatTime(f.duration)}</div>
                             </div>
                         </div>
-                        <button onclick="saveState();state.uploadedMusic=state.uploadedMusic.filter(x=>x.id!=='${f.id}');fullRedraw();autoSave();stopAllAudio();" class="text-slate-400 hover:text-red-500 p-1 rounded hover:bg-red-50 transition-colors">
+                        <button onclick="event.stopPropagation();saveState();state.uploadedMusic=state.uploadedMusic.filter(x=>x.id!=='${f.id}');fullRedraw();autoSave();stopAllAudio();" class="text-slate-400 hover:text-red-500 p-1 rounded hover:bg-red-50 transition-colors">
                             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
                         </button>
                     </div>
@@ -1285,6 +1330,21 @@
         } else {
             uploadedContainer.innerHTML = '';
         }
+    }
+    
+    // Drag & Drop handlers voor muziekbestanden
+    let draggedSongId = null;
+    
+    function handleSongDragStart(event, songId) {
+        draggedSongId = songId;
+        event.dataTransfer.effectAllowed = 'copy';
+        event.dataTransfer.setData('text/plain', songId);
+        
+        // Visuele feedback
+        event.target.style.opacity = '0.5';
+        setTimeout(() => {
+            event.target.style.opacity = '1';
+        }, 0);
     }
 
     function stopAllAudio() {
