@@ -766,13 +766,25 @@
                             saveState();
                         });
 
+                        // Rechtsklik om nummer te verwijderen
+                        segmentLine.on('contextmenu', (e) => {
+                            L.DomEvent.stopPropagation(e);
+                            if (confirm(`Nummer "${song.name}" verwijderen van de route?`)) {
+                                saveState();
+                                state.songs = state.songs.filter(s => s.id !== song.id);
+                                fullRedraw();
+                                autoSave();
+                            }
+                        });
+
                         map.on('mousemove', (e) => {
                             if (!isDragging) return;
                             let newDist = findDistanceAlongRoute(state.boot, e.latlng);
                             let deltaDist = newDist - dragStartDist;
                             let newStartDist = startDist + deltaDist;
                             newStartDist = Math.max(0, Math.min(totalDist - (endDist - startDist), newStartDist));
-                            song.startTime = (newStartDist / totalDist) * totalTime;
+                            song.startDist = newStartDist;
+                            song.endDist = newStartDist + (endDist - startDist);
                             fullRedraw();
                         });
 
@@ -795,7 +807,7 @@
                     if (!seg.syncToBoat && seg.waitTime === 0 && seg.boatTriggerDist !== undefined && seg.boatTriggerDist > 0) {
                         let triggerPoint = pointAtDistance(state.boot, seg.boatTriggerDist);
                         if (triggerPoint) {
-                            L.marker(triggerPoint, {
+                            let triggerMarker = L.marker(triggerPoint, {
                                 icon: L.divIcon({
                                     className: 'trigger-marker',
                                     html: `<div style="width: 0; height: 0; border-left: 8px solid transparent; border-right: 8px solid transparent; border-bottom: 14px solid #ef4444; filter: drop-shadow(0 2px 4px rgba(0,0,0,0.3));"></div>`,
@@ -805,6 +817,23 @@
                                 zIndexOffset: 2000
                             }).addTo(actorLayer).bindTooltip(`${actor.name} - Trigger`, {
                                 permanent: false, direction: 'top', className: 'bg-white px-2 py-1 text-xs font-bold rounded border-2 border-red-400 shadow-md'
+                            });
+                            
+                            // Maak trigger verwijderbaar met rechtsklik
+                            triggerMarker.on('contextmenu', (e) => {
+                                L.DomEvent.stopPropagation(e);
+                                if (confirm(`Trigger verwijderen voor ${actor.name}?`)) {
+                                    saveState();
+                                    actor.segments[segIndex].boatTriggerDist = undefined;
+                                    fullRedraw();
+                                    renderActorEditor();
+                                    autoSave();
+                                }
+                            });
+                            
+                            // Voeg tooltip toe voor verwijderen
+                            triggerMarker.bindTooltip('Rechtsklik om te verwijderen', {
+                                permanent: false, direction: 'bottom', className: 'bg-slate-800 text-white px-2 py-1 text-[10px] rounded'
                             });
                         }
                     }
@@ -1318,7 +1347,8 @@
     function setupMapDragDrop() {
         const mapContainer = map.getContainer();
         
-        mapContainer.addEventListener('dragenter', (e) => {
+        // Gebruik L.DomEvent om conflicten met Leaflet te voorkomen
+        L.DomEvent.on(mapContainer, 'dragenter', (e) => {
             e.preventDefault();
             e.stopPropagation();
             if (draggedSongId && state.boot.length >= 2) {
@@ -1327,7 +1357,7 @@
             }
         });
         
-        mapContainer.addEventListener('dragover', (e) => {
+        L.DomEvent.on(mapContainer, 'dragover', (e) => {
             e.preventDefault();
             e.stopPropagation();
             e.dataTransfer.dropEffect = 'copy';
@@ -1337,7 +1367,7 @@
             }
         });
         
-        mapContainer.addEventListener('dragleave', (e) => {
+        L.DomEvent.on(mapContainer, 'dragleave', (e) => {
             e.preventDefault();
             e.stopPropagation();
             // Alleen achtergrond verwijderen als we echt de map verlaten
@@ -1348,7 +1378,7 @@
             }
         });
         
-        mapContainer.addEventListener('drop', (e) => {
+        L.DomEvent.on(mapContainer, 'drop', (e) => {
             e.preventDefault();
             e.stopPropagation();
             
@@ -1368,8 +1398,11 @@
             
             saveState();
             
-            // Bereken waar op de map gedropt is
-            const point = map.containerPointToLatLng([e.offsetX, e.offsetY]);
+            // Bereken waar op de map gedropt is - gebruik clientX/Y relative aan container
+            const rect = mapContainer.getBoundingClientRect();
+            const x = e.clientX - rect.left;
+            const y = e.clientY - rect.top;
+            const point = map.containerPointToLatLng([x, y]);
             
             // Bereken afstand langs bootroute waar gedropt is
             const dropDist = calculateDistanceAlongRoute(state.boot, point);
