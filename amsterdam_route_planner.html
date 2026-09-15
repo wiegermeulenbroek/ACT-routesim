@@ -81,7 +81,7 @@
         <div class="flex items-center gap-3">
             <div class="flex items-center gap-2 bg-slate-100 px-3 py-2 rounded-lg border border-slate-200">
                 <span class="text-xs font-semibold text-slate-600 uppercase">Boot</span>
-                <input id="boatSpeed" type="number" min="0.5" max="50" step="0.5" value="6" class="w-14 bg-white border border-slate-300 rounded px-2 py-1 text-sm font-bold text-slate-800 focus:ring-2 focus:ring-indigo-500 outline-none input-modern">
+                <input id="boatSpeed" type="number" min="0.5" max="30" step="0.5" value="6" class="w-14 bg-white border border-slate-300 rounded px-2 py-1 text-sm font-bold text-slate-800 focus:ring-2 focus:ring-indigo-500 outline-none input-modern">
                 <span class="text-xs text-slate-500">km/u</span>
             </div>
             <select id="simSpeed" class="border border-slate-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 outline-none bg-white input-modern">
@@ -1885,9 +1885,61 @@
     document.addEventListener('keydown', (e) => {
         if (e.ctrlKey && e.key === 'z') { e.preventDefault(); undo(); }
         if (e.ctrlKey && e.key === 'y') { e.preventDefault(); redo(); }
+        
+        // Spatie voor play/pause
+        if (e.code === 'Space' && !['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) {
+            e.preventDefault();
+            document.getElementById('playBtn').click();
+        }
+        
+        // Komma (,) voor reset
+        if (e.key === ',') {
+            e.preventDefault();
+            document.getElementById('resetBtn').click();
+        }
     });
-
-    document.getElementById('simSpeed').addEventListener('change', (e) => {
+    
+    // Shift+Klik op map om boot direct naar die positie te verplaatsen (zonder andere click handlers te storen)
+    map.on('click', (e) => {
+        // Controleer of shift ingedrukt is en er een bootroute bestaat
+        if (e.originalEvent && e.originalEvent.shiftKey && state.boot.length >= 2) {
+            const clickedPos = e.latlng;
+            
+            // Bereken totale afstand en tijd
+            const totalDist = routeDist(state.boot);
+            const totalTime = boatTime();
+            
+            // Vind het punt op de route dat het dichtst bij de klikpositie ligt
+            let minDist = Infinity;
+            let bestAccDist = 0;
+            let accDist = 0;
+            
+            for (let i = 1; i < state.boot.length; i++) {
+                let p1 = state.boot[i - 1], p2 = state.boot[i];
+                let segLen = dist(p1, p2);
+                let x = clickedPos.lng - p1.lng, y = clickedPos.lat - p1.lat;
+                let dx = p2.lng - p1.lng, dy = p2.lat - p1.lat;
+                let t = Math.max(0, Math.min(1, (x * dx + y * dy) / (dx * dx + dy * dy)));
+                let projLat = p1.lat + t * dy, projLng = p1.lng + t * dx;
+                let dToTarget = dist(clickedPos, L.latLng(projLat, projLng));
+                
+                if (dToTarget < minDist) {
+                    minDist = dToTarget;
+                    bestAccDist = accDist + t * segLen;
+                }
+                accDist += segLen;
+            }
+            
+            // Bereken de simTime die overeenkomt met deze afstand
+            const newSimTime = (bestAccDist / totalDist) * totalTime;
+            state.simTime = newSimTime;
+            updateSimulationMarkers();
+            updateTimeline();
+            return; // Stop verdere verwerking
+        }
+        
+        // Trigger plaatsen voor actor route segmenten (vanuit het menu)
+        if (state.triggerMode && state.pendingTriggerActorId && state.pendingTriggerSegmentIndex !== null) {
         state.simSpeed = parseFloat(e.target.value);
         // Update playback rate of any currently playing audio to match new simulation speed
         if (activeAudioElement) {
