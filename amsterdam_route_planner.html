@@ -340,50 +340,45 @@
         }
     }
 
-    function saveState() {
-        state.undoStack.push(JSON.stringify({
+    function getEditableSnapshot() {
+        return {
             boot: state.boot.map(p => [p.lat, p.lng]),
-            actors: state.actors.map(a => ({ ...a, points: a.points.map(p => [p.lat, p.lng]) })),
-            songs: state.songs,
-            uploadedMusic: state.uploadedMusic
-        }));
+            actors: state.actors.map(a => ({ ...a, points: a.points.map(p => [p.lat, p.lng]), segments: a.segments.map(segment => ({ ...segment })) })),
+            songs: state.songs.map(song => ({ ...song })),
+            uploadedMusic: (state.uploadedMusic || []).map(file => ({ ...file }))
+        };
+    }
+
+    function restoreEditableSnapshot(snapshot) {
+        state.boot = (snapshot.boot || []).map(p => L.latLng(p[0], p[1]));
+        state.actors = (snapshot.actors || []).map(a => ({ ...a, points: (a.points || []).map(p => L.latLng(p[0], p[1])), segments: (a.segments || []).map(segment => ({ ...segment })) }));
+        state.songs = (snapshot.songs || []).map(song => ({ ...song }));
+        state.uploadedMusic = (snapshot.uploadedMusic || []).map(file => ({ ...file }));
+    }
+
+    function saveState() {
+        state.undoStack.push(JSON.stringify(getEditableSnapshot()));
         if (state.undoStack.length > 50) state.undoStack.shift();
         state.redoStack = [];
     }
 
     function undo() {
         if (state.undoStack.length === 0) return;
-        state.redoStack.push(JSON.stringify({
-            boot: state.boot.map(p => [p.lat, p.lng]),
-            actors: state.actors.map(a => ({ ...a, points: a.points.map(p => [p.lat, p.lng]) })),
-            songs: state.songs,
-            uploadedMusic: state.uploadedMusic
-        }));
+        state.redoStack.push(JSON.stringify(getEditableSnapshot()));
         let prev = JSON.parse(state.undoStack.pop());
-        state.boot = prev.boot.map(p => L.latLng(p[0], p[1]));
-        state.actors = prev.actors.map(a => ({ ...a, points: a.points.map(p => L.latLng(p[0], p[1])) }));
-        state.songs = prev.songs;
-        state.uploadedMusic = prev.uploadedMusic || [];
+        restoreEditableSnapshot(prev);
         fullRedraw();
-        renderSongList();
+        updateUI();
         autoSave();
     }
 
     function redo() {
         if (state.redoStack.length === 0) return;
-        state.undoStack.push(JSON.stringify({
-            boot: state.boot.map(p => [p.lat, p.lng]),
-            actors: state.actors.map(a => ({ ...a, points: a.points.map(p => [p.lat, p.lng]) })),
-            songs: state.songs,
-            uploadedMusic: state.uploadedMusic
-        }));
+        state.undoStack.push(JSON.stringify(getEditableSnapshot()));
         let next = JSON.parse(state.redoStack.pop());
-        state.boot = next.boot.map(p => L.latLng(p[0], p[1]));
-        state.actors = next.actors.map(a => ({ ...a, points: a.points.map(p => L.latLng(p[0], p[1])) }));
-        state.songs = next.songs;
-        state.uploadedMusic = next.uploadedMusic || [];
+        restoreEditableSnapshot(next);
         fullRedraw();
-        renderSongList();
+        updateUI();
         autoSave();
     }
 
@@ -847,10 +842,10 @@
 
                     marker.on('dragstart', () => { 
                         map.dragging.disable(); 
+                        saveState();
                     });
                     marker.on('dragend', (e) => {
                         map.dragging.enable();
-                        saveState();
                         state.boot[i] = e.target.getLatLng();
                         fullRedraw();
                         autoSave();
@@ -888,10 +883,10 @@
                     
                     marker.on('dragstart', () => { 
                         map.dragging.disable(); 
+                        saveState();
                     });
                     marker.on('dragend', (e) => {
                         map.dragging.enable();
-                        saveState();
                         actor.points[i] = e.target.getLatLng();
                         fullRedraw();
                         autoSave();
