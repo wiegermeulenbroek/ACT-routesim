@@ -515,7 +515,8 @@
         link.download = `${safeName.replace(/[^a-z0-9-_]+/gi, '_') || 'route-project'}.json`;
         link.click();
         URL.revokeObjectURL(url);
-        showNotice(`Project opgeslagen als "${safeName}".`);
+        const data = exportData.data;
+        showNotice(`"${safeName}" opgeslagen: ${data.boot.length} bootpunten, ${data.actors.length} acteurs, ${data.songs.length} songs, ${data.uploadedMusic.length} uploads.`);
     }
 
     function importProject(event) {
