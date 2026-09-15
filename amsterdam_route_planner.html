@@ -91,6 +91,10 @@
                 <option value="10">10x</option>
                 <option value="20">20x</option>
             </select>
+            <button id="muteBtn" class="flex items-center gap-2 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-sm font-medium transition-colors" title="Geluid dempen">
+                <svg id="muteIconOn" class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.536 8.464a5 5 0 010 7.072m2.828-9.9a9 9 0 010 12.728M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z"/></svg>
+                <svg id="muteIconOff" class="w-4 h-4 hidden" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15zM17 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2"/></svg>
+            </button>
             <button id="undoBtn" class="flex items-center gap-2 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-sm font-medium transition-colors" title="Ongedaan maken (Ctrl+Z)">
                 <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 10h10a8 8 0 018 8v2M3 10l6 6m-6-6l6-6"/></svg>
             </button>
@@ -197,7 +201,7 @@
 
         <main id="map" class="flex-1 bg-slate-100 relative"></main>
 
-        <aside class="w-96 bg-white border-l border-slate-200 flex flex-col overflow-y-auto">
+        <aside class="w-96 bg-white border-l border-slate-200 flex flex-col overflow-y-auto" id="right-panel">
             <div class="p-5 border-b border-slate-100">
                 <div class="flex justify-between items-end mb-3">
                     <h3 class="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Tijdlijn</h3>
@@ -257,7 +261,8 @@
         lastFrameTime: 0,
         currentProjectId: null,
         undoStack: [],
-        redoStack: []
+        redoStack: [],
+        isMuted: false
     };
 
     function saveState() {
@@ -854,10 +859,13 @@
         updateTimeline();
     }
 
-    function updateUI() {
+    function updateUI(preserveScroll = true) {
         // Save scroll positions before re-rendering
         const rightPanel = document.getElementById('right-panel');
-        const savedScrollTop = rightPanel ? rightPanel.scrollTop : 0;
+        const actorEditor = document.getElementById('actorEditor');
+        const savedScrollTop = (preserveScroll && rightPanel) ? rightPanel.scrollTop : 0;
+        const currentSegmentIndex = actorEditor ? actorEditor.querySelector('[data-segment-index]')?.dataset?.segmentIndex : null;
+        const savedSegmentScroll = (preserveScroll && actorEditor) ? actorEditor.scrollTop : 0;
         
         document.getElementById('totalDistance').textContent = routeDist(state.boot) < 1000 ? Math.round(routeDist(state.boot)) + ' m' : (routeDist(state.boot) / 1000).toFixed(2) + ' km';
         document.getElementById('totalTime').textContent = formatTime(boatTime());
@@ -866,8 +874,21 @@
         renderActorEditor();
         
         // Restore scroll position after rendering
-        if (rightPanel) {
+        if (preserveScroll && rightPanel) {
             rightPanel.scrollTop = savedScrollTop;
+        }
+        if (preserveScroll && actorEditor) {
+            // Try to restore the segment that was being edited
+            if (currentSegmentIndex) {
+                const segmentEl = actorEditor.querySelector(`[data-segment-index="${currentSegmentIndex}"]`);
+                if (segmentEl) {
+                    segmentEl.scrollIntoView({ behavior: 'auto', block: 'nearest' });
+                } else {
+                    actorEditor.scrollTop = savedSegmentScroll;
+                }
+            } else {
+                actorEditor.scrollTop = savedSegmentScroll;
+            }
         }
         
         // Update visibility checkboxes state
@@ -1589,11 +1610,15 @@
         // Start positie in het nummer
         audio.currentTime = Math.max(0, Math.min(expectedTime, targetSong.duration - 0.1));
         
-        // IMPORTANT: Keep natural pitch regardless of simulation speed
+        // IMPORTANT: Match playback speed to simulation speed, but preserve natural pitch
+        const simSpeed = parseFloat(document.getElementById('simSpeed').value) || 1;
         audio.preservesPitch = true;
         audio.mozPreservesPitch = true;
         audio.webkitPreservesPitch = true;
-        audio.playbackRate = 1.0; // Always play at normal speed
+        audio.playbackRate = simSpeed; // Speed up music to match simulation
+        
+        // Apply mute state
+        audio.muted = state.isMuted;
         
         audio.play().catch(e => console.log('Audio play blocked:', e));
         
@@ -1679,7 +1704,7 @@
             let d = Math.round(dist(actor.points[i - 1], actor.points[i]));
             let seg = actor.segments[i - 1] || { speed: actor.defaultSpeed || 5, type: actor.defaultType || 'walk', waitTime: 0, syncToBoat: false, boatTriggerDist: 0 };
             html += `
-                <div class="bg-gradient-to-br from-slate-50 to-slate-100 p-3 rounded-lg border border-slate-200">
+                <div class="bg-gradient-to-br from-slate-50 to-slate-100 p-3 rounded-lg border border-slate-200" data-segment-index="${i}">
                     <div class="flex justify-between items-center mb-2">
                         <span class="text-xs font-bold text-slate-600">Deel ${i} · ${d} m</span>
                     </div>
@@ -1687,7 +1712,7 @@
                         <div>
                             <label class="text-[10px] text-slate-500 block mb-1">Snelheid (km/u)</label>
                             <input type="number" step="0.5" min="0.5" value="${seg.speed}" 
-                                onchange="saveState();let a=state.actors.find(x=>x.id==='${actor.id}');a.segments[${i-1}].speed=parseFloat(this.value);updateUI();autoSave();"
+                                onchange="saveState();let a=state.actors.find(x=>x.id==='${actor.id}');a.segments[${i-1}].speed=parseFloat(this.value);updateUI(true);autoSave();"
                                 class="w-full border border-slate-300 rounded px-2 py-1.5 text-sm focus:ring-1 focus:ring-indigo-500 outline-none input-modern">
                         </div>
                         <div>
@@ -1704,17 +1729,17 @@
                     <div class="border-t border-slate-200 pt-2 mt-2">
                         <div class="flex items-center gap-2 mb-2">
                             <input type="radio" name="trigger_type_${i}" id="geen_${i}" ${!seg.syncToBoat && seg.waitTime === 0 && !seg.boatTriggerDist ? 'checked' : ''} 
-                                onchange="saveState();let a=state.actors.find(x=>x.id==='${actor.id}');a.segments[${i-1}].syncToBoat=false;a.segments[${i-1}].waitTime=0;a.segments[${i-1}].boatTriggerDist=0;disableTriggerPlacement();updateUI();autoSave();"
+                                onchange="saveState();let a=state.actors.find(x=>x.id==='${actor.id}');a.segments[${i-1}].syncToBoat=false;a.segments[${i-1}].waitTime=0;a.segments[${i-1}].boatTriggerDist=0;disableTriggerPlacement();updateUI(true);autoSave();"
                                 class="rounded text-indigo-600 focus:ring-indigo-500">
                             <label for="geen_${i}" class="text-xs font-medium text-slate-700 cursor-pointer">Geen</label>
                             
                             <input type="radio" name="trigger_type_${i}" id="trigger_${i}" ${!seg.syncToBoat && seg.waitTime === 0 && seg.boatTriggerDist ? 'checked' : ''} 
-                                onchange="saveState();let a=state.actors.find(x=>x.id==='${actor.id}');a.segments[${i-1}].syncToBoat=false;a.segments[${i-1}].waitTime=0;enableTriggerPlacement('${actor.id}', ${i-1});updateUI();autoSave();"
+                                onchange="saveState();let a=state.actors.find(x=>x.id==='${actor.id}');a.segments[${i-1}].syncToBoat=false;a.segments[${i-1}].waitTime=0;enableTriggerPlacement('${actor.id}', ${i-1});updateUI(true);autoSave();"
                                 class="ml-3 rounded text-indigo-600 focus:ring-indigo-500">
                             <label for="trigger_${i}" class="text-xs font-medium text-slate-700 cursor-pointer">Trigger</label>
                             
                             <input type="radio" name="trigger_type_${i}" id="wait_${i}" ${seg.syncToBoat || seg.waitTime > 0 ? 'checked' : ''} 
-                                onchange="saveState();let a=state.actors.find(x=>x.id==='${actor.id}');if(a.segments[${i-1}].waitTime===0){a.segments[${i-1}].waitTime=60;}disableTriggerPlacement();updateUI();autoSave();"
+                                onchange="saveState();let a=state.actors.find(x=>x.id==='${actor.id}');if(a.segments[${i-1}].waitTime===0){a.segments[${i-1}].waitTime=60;}disableTriggerPlacement();updateUI(true);autoSave();"
                                 class="ml-3 rounded text-indigo-600 focus:ring-indigo-500">
                             <label for="wait_${i}" class="text-xs font-medium text-slate-700 cursor-pointer">Wachttijd</label>
                         </div>
@@ -1732,7 +1757,7 @@
                         <div class="mb-2">
                             <label class="text-[10px] text-slate-500 block mb-1">Trigger afstand langs route (m)</label>
                             <input type="number" min="0" step="5" value="${Math.round(seg.boatTriggerDist || 0)}" 
-                                onchange="saveState();let a=state.actors.find(x=>x.id==='${actor.id}');a.segments[${i-1}].boatTriggerDist=parseFloat(this.value);updateUI();autoSave();"
+                                onchange="saveState();let a=state.actors.find(x=>x.id==='${actor.id}');a.segments[${i-1}].boatTriggerDist=parseFloat(this.value);updateUI(true);autoSave();"
                                 class="w-full border border-slate-300 rounded px-2 py-1.5 text-sm focus:ring-1 focus:ring-indigo-500 outline-none input-modern">
                         </div>
                         ` : ``}
@@ -1741,13 +1766,13 @@
                             <div>
                                 <label class="text-[10px] text-slate-500 block mb-1">Minuten</label>
                                 <input type="number" min="0" value="${Math.floor((seg.waitTime || 0) / 60)}" 
-                                    onchange="saveState();let a=state.actors.find(x=>x.id==='${actor.id}');let mins=parseInt(this.value)||0;let secsEl=document.getElementById('wait_secs_${i}');let secs=parseInt(secsEl.value)||0;a.segments[${i-1}].syncToBoat=false;a.segments[${i-1}].waitTime=mins*60+secs;updateUI();autoSave();"
+                                    onchange="saveState();let a=state.actors.find(x=>x.id==='${actor.id}');let mins=parseInt(this.value)||0;let secsEl=document.getElementById('wait_secs_${i}');let secs=parseInt(secsEl.value)||0;a.segments[${i-1}].syncToBoat=false;a.segments[${i-1}].waitTime=mins*60+secs;updateUI(true);autoSave();"
                                     class="w-full border border-slate-300 rounded px-2 py-1.5 text-sm focus:ring-1 focus:ring-indigo-500 outline-none input-modern">
                             </div>
                             <div>
                                 <label class="text-[10px] text-slate-500 block mb-1">Seconden</label>
                                 <input type="number" id="wait_secs_${i}" min="0" max="59" value="${(seg.waitTime || 0) % 60}" 
-                                    onchange="saveState();let a=state.actors.find(x=>x.id==='${actor.id}');let minsEl=document.querySelector('input[name=\\'wait_mins_${i}\\']');let mins=parseInt(minsEl.value)||0;let secs=parseInt(this.value)||0;a.segments[${i-1}].syncToBoat=false;a.segments[${i-1}].waitTime=mins*60+secs;updateUI();autoSave();"
+                                    onchange="saveState();let a=state.actors.find(x=>x.id==='${actor.id}');let minsEl=document.querySelector('input[name=\\'wait_mins_${i}\\']');let mins=parseInt(minsEl.value)||0;let secs=parseInt(this.value)||0;a.segments[${i-1}].syncToBoat=false;a.segments[${i-1}].waitTime=mins*60+secs;updateUI(true);autoSave();"
                                     class="w-full border border-slate-300 rounded px-2 py-1.5 text-sm focus:ring-1 focus:ring-indigo-500 outline-none input-modern">
                             </div>
                         </div>
@@ -1762,6 +1787,27 @@
         html += `</div></div></div>`;
         container.innerHTML = html;
     }
+
+    document.getElementById('muteBtn').addEventListener('click', () => {
+        state.isMuted = !state.isMuted;
+        const muteIconOn = document.getElementById('muteIconOn');
+        const muteIconOff = document.getElementById('muteIconOff');
+        if (state.isMuted) {
+            muteIconOn.classList.add('hidden');
+            muteIconOff.classList.remove('hidden');
+            // Mute the active audio element if it exists
+            if (activeAudioElement) {
+                activeAudioElement.muted = true;
+            }
+        } else {
+            muteIconOn.classList.remove('hidden');
+            muteIconOff.classList.add('hidden');
+            // Unmute the active audio element if it exists
+            if (activeAudioElement) {
+                activeAudioElement.muted = false;
+            }
+        }
+    });
 
     document.getElementById('playBtn').addEventListener('click', () => {
         if (state.boot.length < 2 && state.actors.every(a => a.points.length < 2)) {
@@ -1809,6 +1855,10 @@
 
     document.getElementById('simSpeed').addEventListener('change', (e) => {
         state.simSpeed = parseFloat(e.target.value);
+        // Update playback rate of any currently playing audio to match new simulation speed
+        if (activeAudioElement) {
+            activeAudioElement.playbackRate = state.simSpeed;
+        }
     });
 
     document.getElementById('boatSpeed').addEventListener('change', () => {
