@@ -9,6 +9,8 @@
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
     <style>
         body { font-family: 'Inter', system-ui, -apple-system, sans-serif; }
+        #map { height: 100%; width: 100%; z-index: 1 !important; position: relative; }
+        .leaflet-container { background: #e2e8f0 !important; }
         .custom-icon { background: transparent !important; border: none !important; }
         .timeline-track { background: linear-gradient(to bottom, #e2e8f0 0%, #cbd5e1 100%); height: 14px; border-radius: 7px; position: relative; cursor: pointer; box-shadow: inset 0 1px 3px rgba(0,0,0,0.1); }
         .timeline-progress { background: linear-gradient(to bottom, #6366f1 0%, #4f46e5 100%); height: 100%; border-radius: 7px; width: 0%; transition: width 0.05s linear; }
@@ -68,7 +70,7 @@
 </head>
 <body class="bg-slate-50 text-slate-800 h-screen flex flex-col overflow-hidden">
 
-    <header class="h-16 bg-white border-b border-slate-200 flex items-center px-6 justify-between shadow-sm z-10">
+    <header class="h-16 bg-white border-b border-slate-200 flex items-center px-6 justify-between shadow-sm z-[100]" style="position: relative;">
         <div class="flex items-center gap-3">
             <div class="w-9 h-9 bg-gradient-to-br from-indigo-500 to-purple-600 rounded-lg flex items-center justify-center shadow-md">
                 <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M9 20l-5.447-2.724A1 1 0 013 16.382V5.618a1 1 0 011.447-.894L9 7m0 13l6-3m-6 3V7m6 10l4.553 2.276A1 1 0 0021 18.382V7.618a1 1 0 00-.553-.894L15 7m0 13V7m0 0L9.553 4.553A1 1 0 009 4.118v.004"/></svg>
@@ -112,8 +114,8 @@
         </div>
     </header>
 
-    <div class="flex flex-1 overflow-hidden">
-        <aside class="w-80 bg-white border-r border-slate-200 flex flex-col overflow-y-auto">
+    <div class="flex flex-1 overflow-hidden h-full">
+        <aside class="w-80 bg-white border-r border-slate-200 flex flex-col overflow-y-auto" style="z-index: 10;">
             <div class="p-4 border-b border-slate-200 bg-gradient-to-br from-slate-50 to-slate-100">
                 <div class="flex items-center justify-between mb-3">
                     <h3 class="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Projecten</h3>
@@ -205,9 +207,9 @@
             </div>
         </aside>
 
-        <main id="map" class="flex-1 bg-slate-100 relative z-0" style="min-height: 100%; height: 100%;"></main>
+        <main id="map" class="flex-1 relative" style="min-height: 100%; height: 100%; z-index: 1;"></main>
 
-        <aside class="w-96 bg-white border-l border-slate-200 flex flex-col overflow-y-auto" id="right-panel">
+        <aside class="w-96 bg-white border-l border-slate-200 flex flex-col overflow-y-auto" id="right-panel" style="z-index: 10;">
             <div class="p-5 border-b border-slate-100">
                 <div class="flex justify-between items-end mb-3">
                     <h3 class="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Tijdlijn</h3>
@@ -237,14 +239,30 @@
 <script>
     // Wacht tot de DOM volledig geladen is voordat we de kaart initialiseren
     document.addEventListener('DOMContentLoaded', () => {
-        const map = L.map('map', { doubleClickZoom: false }).setView([52.3731, 4.8922], 13);
+        const map = L.map('map', { 
+            doubleClickZoom: false,
+            zoomControl: true,
+            attributionControl: true
+        }).setView([52.3731, 4.8922], 13);
+
+        // Force map size update after initialization
+        setTimeout(() => {
+            map.invalidateSize();
+        }, 100);
 
         // OpenStreetMap als betrouwbare kaartlaag
         const osmLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
             attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
             subdomains: 'abc',
-            maxZoom: 19
+            maxZoom: 19,
+            detectRetina: true
         }).addTo(map);
+        
+        // Force tile loading
+        osmLayer.on('load', () => {
+            console.log('Map tiles loaded');
+        });
+        
         const actorLayer = L.layerGroup().addTo(map);
         const musicLayer = L.layerGroup().addTo(map);
         const simLayer = L.layerGroup().addTo(map);
