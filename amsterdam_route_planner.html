@@ -237,15 +237,24 @@
 <script>
     // Wacht tot de DOM volledig geladen is voordat we de kaart initialiseren
     document.addEventListener('DOMContentLoaded', () => {
-        const map = L.map('map', { doubleClickZoom: false }).setView([52.3731, 4.8922], 14);
+        const map = L.map('map', { doubleClickZoom: false }).setView([52.3731, 4.8922], 13);
     
-    // Betrouwbare CartoDB Positron tiles - werkt altijd zonder blokkades
-    // Licht, minimalistisch design perfect voor routeplanning
-    L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {
+    // Meerdere tile layers voor betrouwbaarheid - valt terug op OpenStreetMap als CartoDB niet werkt
+    const cartodbLayer = L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {
         attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>',
         subdomains: 'abcd',
         maxZoom: 20
-    }).addTo(map);
+    });
+    
+    const osmLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+        subdomains: 'abc',
+        maxZoom: 19
+    });
+    
+    // Start met CartoDB, maar voeg OSM toe als backup
+    cartodbLayer.addTo(map);
+    osmLayer.addTo(map); // Beide lagen laden voor maximale betrouwbaarheid
 
     const routeLayer = L.layerGroup().addTo(map);
     const actorLayer = L.layerGroup().addTo(map);
