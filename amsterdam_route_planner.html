@@ -150,8 +150,7 @@
                     </button>
                 </div>
                 <div id="projectList" class="space-y-1.5 max-h-48 overflow-y-auto"></div>
-                <div class="grid grid-cols-3 gap-2 mt-3">
-                    <button onclick="exportCurrentProject()" class="w-full py-2 text-xs font-medium border border-indigo-200 text-indigo-700 rounded-lg hover:bg-indigo-50">Project opslaan</button>
+                <div class="grid grid-cols-2 gap-2 mt-3">
                     <button onclick="openProjectNameDialog({ type: 'export-as' }, getCurrentProjectName())" class="w-full py-2 text-xs font-medium border border-indigo-200 text-indigo-700 rounded-lg hover:bg-indigo-50">Opslaan als</button>
                     <button onclick="document.getElementById('projectImportInput').click()" class="w-full py-2 text-xs font-medium border border-slate-300 text-slate-700 rounded-lg hover:bg-slate-50">Project laden</button>
                 </div>
@@ -519,12 +518,6 @@
         showNotice(`Project opgeslagen als "${safeName}".`);
     }
 
-    function exportCurrentProject() {
-        if (!state.currentProjectId) return;
-        saveCurrentProject();
-        downloadProjectFile(getCurrentProjectName());
-    }
-
     function importProject(event) {
         const file = event.target.files?.[0];
         event.target.value = '';
@@ -552,24 +545,27 @@
                     uploadedMusic: imported.data.uploadedMusic,
                     boatSpeed: imported.data.boatSpeed || 6
                 };
-                const projects = loadProjects();
-                const baseName = String(imported.name || 'Geïmporteerd project').trim() || 'Geïmporteerd project';
-                let name = baseName;
-                let suffix = 2;
-                while (projects.some(project => project.name === name)) {
-                    name = `${baseName} (${suffix++})`;
-                }
-                const project = {
-                    id: crypto.randomUUID(),
-                    name,
-                    createdAt: Date.now(),
-                    updatedAt: Date.now(),
-                    data: importedData
-                };
-                projects.push(project);
-                saveProjects(projects);
-                loadProject(project.id);
-                showNotice(`Project "${name}" geladen (${importedData.boot.length} bootpunten, ${importedData.songs.length} songs).`);
+                state.boot = importedData.boot.map(point => L.latLng(point[0], point[1]));
+                state.actors = importedData.actors.map(actor => ({
+                    ...actor,
+                    points: actor.points.map(point => L.latLng(point[0], point[1])),
+                    segments: actor.segments.map(segment => ({ ...segment }))
+                }));
+                state.songs = importedData.songs.map(song => ({ ...song }));
+                state.uploadedMusic = importedData.uploadedMusic.map(file => ({ ...file }));
+                state.selectedActorId = null;
+                state.simTime = 0;
+                state.isPlaying = false;
+                state.undoStack = [];
+                state.redoStack = [];
+                document.getElementById('boatSpeed').value = importedData.boatSpeed;
+                fullRedraw();
+                updateUI(false);
+                updateSimulationMarkers();
+                updateTimeline();
+                autoSave();
+                setTimeout(() => map.invalidateSize(), 50);
+                showNotice(`Bestand "${file.name}" geladen (${importedData.boot.length} bootpunten, ${importedData.actors.length} acteurs, ${importedData.songs.length} songs).`);
             } catch (error) {
                 console.error('Error importing project:', error);
                 showNotice('Dit is geen geldig Route Planner-projectbestand.', 'error');
@@ -2366,7 +2362,6 @@
         loadProject,
         getCurrentProjectName,
         openProjectNameDialog,
-        exportCurrentProject,
         importProject,
         renameProject,
         deleteProject,
