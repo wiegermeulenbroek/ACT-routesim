@@ -250,17 +250,17 @@
             map.invalidateSize();
         }, 100);
 
-        // OpenStreetMap als betrouwbare kaartlaag
-        const osmLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-            attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
-            subdomains: 'abc',
-            maxZoom: 19,
+        // Carto Positron als basislaag. Deze endpoint is stabiel beschikbaar
+        // wanneer de OpenStreetMap-tegelhost door DNS- of netwerkbeleid blokkeert.
+        const basemapLayer = L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {
+            attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>',
+            subdomains: 'abcd',
+            maxZoom: 20,
             detectRetina: true
         }).addTo(map);
-        
-        // Force tile loading
-        osmLayer.on('load', () => {
-            console.log('Map tiles loaded');
+
+        basemapLayer.on('tileerror', (event) => {
+            console.warn('Basemap tile could not be loaded', event.coords);
         });
         
         const actorLayer = L.layerGroup().addTo(map);
