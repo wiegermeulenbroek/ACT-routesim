@@ -186,6 +186,7 @@
                         <input id="songDur" type="text" placeholder="Duur (bijv. 3:48)" class="flex-1 border border-slate-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 outline-none input-modern">
                         <button onclick="addSong()" class="btn-primary px-4 py-2 text-white rounded-lg text-sm font-medium shadow-sm">+</button>
                     </div>
+                    <button onclick="addEmptyEvent()" class="w-full py-2 border border-dashed border-slate-300 text-slate-600 rounded-lg text-sm hover:bg-slate-50">Leeg event toevoegen</button>
                     <label class="block w-full py-2 px-4 bg-gradient-to-r from-purple-500 to-indigo-600 text-white text-center rounded-lg text-sm font-semibold cursor-pointer hover:from-purple-600 hover:to-indigo-700 transition-all shadow-md">
                         <svg class="w-4 h-4 inline-block mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"/></svg>
                         Upload MP3/WAV
@@ -304,6 +305,7 @@
             boot: [],
             actors: [],
             songs: [],
+                selectedEventId: null,
             uploadedMusic: [],
             selectedActorId: null,
             simTime: 0,
@@ -347,6 +349,62 @@
             songs: state.songs.map(song => ({ ...song })),
             uploadedMusic: (state.uploadedMusic || []).map(file => ({ ...file }))
         };
+    }
+
+    let eventClipboard = null;
+
+    function getBoatDistance() {
+        const totalDist = routeDist(state.boot);
+        const totalTime = boatTime();
+        return totalDist > 0 && totalTime > 0 ? (state.simTime / totalTime) * totalDist : 0;
+    }
+
+    function selectEvent(eventId, redraw = true) {
+        state.selectedEventId = eventId;
+        if (redraw) {
+            fullRedraw();
+            updateTimeline();
+        }
+    }
+
+    function copySelectedEvent(cut = false) {
+        const event = state.songs.find(song => song.id === state.selectedEventId);
+        if (!event) return;
+        eventClipboard = { ...event, id: undefined };
+        if (cut) {
+            saveState();
+            state.songs = state.songs.filter(song => song.id !== event.id);
+            state.selectedEventId = null;
+            fullRedraw();
+            updateTimeline();
+            autoSave();
+        }
+    }
+
+    function pasteEvent() {
+        if (!eventClipboard || state.boot.length < 2) return;
+        saveState();
+        const totalDist = routeDist(state.boot);
+        const boatSpeed = parseFloat(document.getElementById('boatSpeed').value) || 6;
+        const length = Math.min(
+            totalDist,
+            Math.max(
+                0,
+                (eventClipboard.endDist ?? 0) - (eventClipboard.startDist ?? 0)
+            ) || eventClipboard.duration * boatSpeed * 1000 / 3600
+        );
+        const startDist = Math.max(0, Math.min(totalDist - length, getBoatDistance()));
+        const pastedEvent = {
+            ...eventClipboard,
+            id: crypto.randomUUID(),
+            startDist,
+            endDist: Math.min(totalDist, startDist + length)
+        };
+        state.songs.push(pastedEvent);
+        state.selectedEventId = pastedEvent.id;
+        fullRedraw();
+        updateTimeline();
+        autoSave();
     }
 
     function restoreEditableSnapshot(snapshot) {
@@ -941,6 +999,14 @@
                         let segmentLine = L.polyline(pts, {
                             color: song.color || '#8b5cf6', weight: 14, opacity: 0.45, lineCap: 'round', className: 'song-segment'
                         }).addTo(musicLayer);
+                        segmentLine.setStyle({
+                            weight: song.id === state.selectedEventId ? 18 : 14,
+                            opacity: song.id === state.selectedEventId ? 0.7 : 0.45
+                        });
+                        segmentLine.on('click', (e) => {
+                            L.DomEvent.stopPropagation(e);
+                            selectEvent(song.id);
+                        });
 
                         // Voeg label toe aan het midden van het nummer op de route
                         let midDist = (startDist + endDist) / 2;
@@ -1112,12 +1178,14 @@
             
             let div = document.createElement('div');
             div.className = 'song-block pointer-events-auto';
+            if (song.id === state.selectedEventId) div.classList.add('ring-2', 'ring-indigo-600');
             div.style.left = left + '%';
             div.style.width = Math.max(width, 3) + '%';
             div.textContent = song.name;
             
             let isDragging = false, startX = 0, originalStart = 0;
             div.addEventListener('pointerdown', (e) => {
+                selectEvent(song.id, false);
                 isDragging = true;
                 startX = e.clientX;
                 originalStart = song.startTime;
@@ -1151,6 +1219,10 @@
                 state.songs = state.songs.filter(s => s.id !== song.id);
                 fullRedraw();
                 autoSave();
+            });
+            div.addEventListener('click', (e) => {
+                e.stopPropagation();
+                selectEvent(song.id);
             });
             container.appendChild(div);
         });
@@ -1445,6 +1517,7 @@
             alert('Voer een geldige duur in (bijv. 3:48 of 228)');
             return;
         }
+
         saveState();
         // Gebruik uitgebreid kleurenpalet voor nieuwe nummers
         let colors = ['#8b5cf6', '#ec4899', '#f59e0b', '#10b981', '#3b82f6', '#ef4444', '#14b8a6'];
@@ -1480,6 +1553,30 @@
         document.getElementById('songName').value = '';
         document.getElementById('songDur').value = '';
         fullRedraw();
+        autoSave();
+    }
+
+    function addEmptyEvent() {
+        if (state.boot.length < 2) return;
+        saveState();
+        const totalDist = routeDist(state.boot);
+        const duration = 10;
+        const boatSpeed = parseFloat(document.getElementById('boatSpeed').value) || 6;
+        const length = Math.min(totalDist, duration * boatSpeed * 1000 / 3600);
+        const startDist = Math.max(0, Math.min(totalDist - length, getBoatDistance()));
+        const event = {
+            id: crypto.randomUUID(),
+            name: 'Leeg event',
+            duration,
+            startDist,
+            endDist: startDist + length,
+            color: '#64748b',
+            empty: true
+        };
+        state.songs.push(event);
+        state.selectedEventId = event.id;
+        fullRedraw();
+        updateTimeline();
         autoSave();
     }
 
@@ -1772,7 +1869,7 @@
             if (song.startDist !== undefined && song.endDist !== undefined) {
                 // Check if boat is within this song's segment (met kleine marge)
                 const margin = 5; // 5 meter marge
-                if (currentBoatDist >= song.startDist - margin && currentBoatDist < song.endDist + margin) {
+                if (!song.empty && currentBoatDist >= song.startDist - margin && currentBoatDist < song.endDist + margin) {
                     targetSong = song;
                     targetFile = song.fileId ? state.uploadedMusic.find(f => f.id === song.fileId) : null;
                     break;
@@ -2112,6 +2209,18 @@
             e.preventDefault();
             redo();
         }
+        if (!isEditable && modifier && e.key.toLowerCase() === 'c') {
+            e.preventDefault();
+            copySelectedEvent();
+        }
+        if (!isEditable && modifier && e.key.toLowerCase() === 'x') {
+            e.preventDefault();
+            copySelectedEvent(true);
+        }
+        if (!isEditable && modifier && e.key.toLowerCase() === 'v') {
+            e.preventDefault();
+            pasteEvent();
+        }
         
         // Spatie voor play/pause
         if (e.code === 'Space' && !['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) {
@@ -2228,6 +2337,10 @@
         clearRoutes,
         toggleMusicList,
         addSong,
+        addEmptyEvent,
+        selectEvent,
+        copySelectedEvent,
+        pasteEvent,
         handleMusicUpload,
         handleSongDragStart,
         addActor,
