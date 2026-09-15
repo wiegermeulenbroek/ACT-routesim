@@ -328,8 +328,7 @@
             undoStack: [],
             redoStack: [],
             isMuted: false,
-            musicListCollapsed: false,
-            linkedWarnings: {}
+            musicListCollapsed: false
         };
 
         function normalizeActor(actor) {
@@ -338,17 +337,6 @@
                 points: Array.isArray(actor.points) ? actor.points : [],
                 segments: Array.isArray(actor.segments) ? actor.segments : []
             };
-            // Linked actors are regular actors whose route temporarily follows another actor.
-            // Keep this as a small, optional object so older projects remain valid.
-            if (actor.linkedTo && typeof actor.linkedTo === 'object') {
-                normalized.linkedTo = {
-                    primaryActorId: actor.linkedTo.primaryActorId || null,
-                    unlinkDist: Number.isFinite(Number(actor.linkedTo.unlinkDist)) ? Math.max(0, Number(actor.linkedTo.unlinkDist)) : null,
-                    rejoinDist: Number.isFinite(Number(actor.linkedTo.rejoinDist)) ? Math.max(0, Number(actor.linkedTo.rejoinDist)) : null
-                };
-            } else {
-                normalized.linkedTo = null;
-            }
             normalized.splits = (Array.isArray(actor.splits) ? actor.splits : []).map(split => ({
                 id: split.id || crypto.randomUUID(),
                 name: split.name || 'Duo split',
@@ -1015,45 +1003,6 @@
         return schedule[schedule.length - 1].point;
     }
 
-    function getActorTimeAtDistance(actor, targetDistance) {
-        const schedule = getActorSchedule(actor);
-        if (!schedule.length) return 0;
-        let remaining = Math.max(0, targetDistance);
-        for (let i = 1; i < actor.points.length; i++) {
-            const segmentDistance = dist(actor.points[i - 1], actor.points[i]);
-            if (remaining <= segmentDistance) {
-                const start = schedule[i - 1];
-                const end = schedule[i];
-                return start.endWait + (segmentDistance ? remaining / segmentDistance : 0) * (end.time - start.endWait);
-            }
-            remaining -= segmentDistance;
-        }
-        return schedule[schedule.length - 1].time;
-    }
-
-    function getLinkedActorState(actor, time) {
-        const link = actor.linkedTo;
-        const primary = state.actors.find(item => item.id === link?.primaryActorId);
-        if (!primary || primary === actor || primary.points.length < 2 ||
-            !Number.isFinite(Number(link.unlinkDist)) || !Number.isFinite(Number(link.rejoinDist)) ||
-            Number(link.rejoinDist) <= Number(link.unlinkDist)) {
-            return getActorPositionAtTime(actor, time);
-        }
-        const primaryTotal = routeDist(primary.points);
-        const unlinkDist = Math.min(primaryTotal, Math.max(0, Number(link.unlinkDist)));
-        const rejoinDist = Math.min(primaryTotal, Math.max(unlinkDist, Number(link.rejoinDist)));
-        const unlinkTime = getActorTimeAtDistance(primary, unlinkDist);
-        const rejoinTime = getActorTimeAtDistance(primary, rejoinDist);
-        if (time <= unlinkTime) return getActorPositionAtTime(primary, time);
-
-        const ownSchedule = getActorSchedule(actor);
-        const ownDuration = ownSchedule[ownSchedule.length - 1]?.time || 0;
-        if (actor.points.length > 1 && ownDuration > 0 && time < unlinkTime + ownDuration) {
-            return getActorPositionAtTime(actor, time - unlinkTime);
-        }
-        return getActorPositionAtTime(primary, Math.max(rejoinTime, time));
-    }
-
     function getSplitRouteSchedule(split, actor, startPoint) {
         const mergePoint = pointAtDistance(actor.points, Number(split.mergeDist) || 0);
         const points = [startPoint].concat(split.points || []);
@@ -1075,11 +1024,8 @@
         if (!split) return { primary: getActorPositionAtTime(actor, time), secondary: null };
         const mainSchedule = getActorSchedule(actor);
         const totalDist = routeDist(actor.points);
-        if (!Number.isFinite(Number(split.startDist)) || !Number.isFinite(Number(split.mergeDist))) {
-        return { primary: getActorPositionAtTime(actor, time), secondary: null };
-        }
-        const startDist = Math.max(0, Math.min(totalDist, Number(split.startDist)));
-        const mergeDist = Math.max(startDist, Math.min(totalDist, Number(split.mergeDist)));
+        const startDist = Math.max(0, Math.min(totalDist, Number(split.startDist) || 0));
+        const mergeDist = Math.max(startDist, Math.min(totalDist, Number(split.mergeDist) || 0));
         const mainTotal = mainSchedule[mainSchedule.length - 1]?.time || 0;
         const startTime = Number.isFinite(Number(split.startTime)) ? Number(split.startTime) :
             (totalDist ? (startDist / totalDist) * mainTotal : 0);
@@ -1090,8 +1036,7 @@
         const alternate = getSplitRouteSchedule(split, actor, startPoint);
         const alternateArrival = startTime + (alternate[alternate.length - 1]?.time || 0);
         const joinTime = Math.max(mergeTime, alternateArrival);
-        const lateSplitId = alternateArrival > mergeTime ? split.id : null;
-        if (time < startTime) return { primary: getActorPositionAtTime(actor, time), secondary: null, lateSplitId };
+        if (time < startTime) return { primary: getActorPositionAtTime(actor, time), secondary: null };
         if (time < joinTime) {
             const primary = time < mergeTime ? getActorPositionAtTime(actor, time) : mergePoint;
             const elapsed = Math.max(0, time - startTime);
@@ -1108,22 +1053,13 @@
                     }
                 }
             }
-            return { primary, secondary, lateSplitId };
+            return { primary, secondary };
         }
         const shiftedMainTime = mergeTime + (time - joinTime);
-        return { primary: getActorPositionAtTime(actor, shiftedMainTime), secondary: getActorPositionAtTime(actor, shiftedMainTime), lateSplitId };
+        return { primary: getActorPositionAtTime(actor, shiftedMainTime), secondary: getActorPositionAtTime(actor, shiftedMainTime) };
     }
 
     function getActorSimulationEndTime(actor) {
-        if (actor.linkedTo?.primaryActorId) {
-            const primary = state.actors.find(item => item.id === actor.linkedTo.primaryActorId);
-            if (primary && Number.isFinite(Number(actor.linkedTo.rejoinDist))) {
-                const rejoinTime = getActorTimeAtDistance(primary, Number(actor.linkedTo.rejoinDist));
-                const unlinkTime = getActorTimeAtDistance(primary, Number(actor.linkedTo.unlinkDist) || 0);
-                const ownDuration = getActorSchedule(actor).slice(-1)[0]?.time || 0;
-                return Math.max(getActorSimulationEndTime(primary), rejoinTime, unlinkTime + ownDuration);
-            }
-        }
         const base = getActorSchedule(actor).slice(-1)[0]?.endWait || 0;
         return (actor.splits || []).reduce((end, split) => {
             if (actor.points.length < 2 || (split.mergeDist || 0) <= (split.startDist || 0)) return end;
@@ -1265,46 +1201,13 @@
                 });
             }
             (actor.splits || []).forEach(split => {
-                if (actor.points.length < 2 || !Number.isFinite(Number(split.startDist)) ||
-                    !Number.isFinite(Number(split.mergeDist)) || Number(split.mergeDist) <= Number(split.startDist)) return;
-                const start = pointAtDistance(actor.points, Number(split.startDist));
+                if (actor.points.length < 2 || (split.mergeDist || 0) <= (split.startDist || 0)) return;
+                const start = pointAtDistance(actor.points, Number(split.startDist) || 0);
                 const alternatePoints = [start].concat(split.points);
-                const merge = pointAtDistance(actor.points, Number(split.mergeDist));
+                const merge = pointAtDistance(actor.points, Number(split.mergeDist) || 0);
                 if (merge) alternatePoints.push(merge);
                 if (alternatePoints.length > 1) {
                     L.polyline(alternatePoints, { color: actor.color, weight: 4, dashArray: '3, 7', opacity: 0.9 }).addTo(actorLayer);
-                }
-                if (visibilities.showActorRoutePoints) {
-                    split.points.forEach((point, index) => {
-                        const marker = L.marker(point, {
-                            icon: L.divIcon({
-                                className: 'route-point-marker',
-                                html: `<div style="width:18px;height:18px;background:#fff;border:3px solid ${actor.color};border-radius:50%;box-shadow:0 2px 6px rgba(0,0,0,.3);position:relative;">
-                                    <div class="route-point-delete-btn" onclick="deleteSplitPoint(event, '${actor.id}', '${split.id}', ${index})">
-                                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M18 6L6 18M6 6l12 12"/></svg>
-                                    </div></div>`,
-                                iconSize: [18, 18],
-                                iconAnchor: [9, 9]
-                            }),
-                            draggable: true,
-                            zIndexOffset: 1001
-                        }).addTo(actorLayer);
-                        marker.bindTooltip(`${split.name} · punt ${index + 1}`, { permanent: true, direction: 'top', offset: [0, -12] });
-                        marker.on('dragstart', () => {
-                            map.dragging.disable();
-                            saveState();
-                        });
-                        marker.on('dragend', event => {
-                            map.dragging.enable();
-                            split.points[index] = event.target.getLatLng();
-                            fullRedraw();
-                            autoSave();
-                        });
-                        marker.on('dblclick', event => {
-                            L.DomEvent.stopPropagation(event);
-                            deleteSplitPoint(null, actor.id, split.id, index);
-                        });
-                    });
                 }
             });
         });
@@ -1599,10 +1502,9 @@
         }
         
         state.actors.forEach(actor => {
-            if (actor.points.length > 1 || actor.linkedTo?.primaryActorId) {
-                const linked = actor.linkedTo?.primaryActorId;
-                const splitState = linked ? null : getActorSplitState(actor, state.simTime);
-                let pos = linked ? getLinkedActorState(actor, state.simTime) : splitState.primary;
+            if (actor.points.length > 1) {
+                const splitState = getActorSplitState(actor, state.simTime);
+                let pos = splitState.primary;
                 if (pos) {
                     let currentType = actor.defaultType || 'walk';
                     let schedule = getActorSchedule(actor);
@@ -1613,28 +1515,11 @@
                             break;
                         }
                     }
-                    const marker = L.marker(pos, { icon: getActorIcon(currentType, actor.color) }).addTo(simLayer);
-                    if (linked) marker.bindTooltip(`${actor.name} · gekoppeld`, { direction: 'top', offset: [0, -12] });
-                        const primary = state.actors.find(item => item.id === actor.linkedTo.primaryActorId);
-                        if (primary && Number.isFinite(Number(actor.linkedTo.unlinkDist)) && Number.isFinite(Number(actor.linkedTo.rejoinDist))) {
-                            const unlinkTime = getActorTimeAtDistance(primary, Number(actor.linkedTo.unlinkDist));
-                            const rejoinTime = getActorTimeAtDistance(primary, Number(actor.linkedTo.rejoinDist));
-                            const ownDuration = getActorSchedule(actor).slice(-1)[0]?.time || 0;
-                            state.linkedWarnings = state.linkedWarnings || {};
-                            if (unlinkTime + ownDuration > rejoinTime && !state.linkedWarnings[actor.id]) {
-                                state.linkedWarnings[actor.id] = true;
-                                showNotice(`${actor.name} is te laat op het gekozen mergepunt.`);
-                            }
-                        }
+                    L.marker(pos, { icon: getActorIcon(currentType, actor.color) }).addTo(simLayer);
                 }
-                if (splitState?.secondary) {
+                if (splitState.secondary) {
                     L.marker(splitState.secondary, { icon: getActorIcon(actor.defaultType || 'walk', '#0f766e') }).addTo(simLayer)
                         .bindTooltip(`${actor.name} · persoon 2`, { direction: 'top', offset: [0, -12] });
-                }
-                if (splitState?.lateSplitId && !state.splitWarnings?.[splitState.lateSplitId]) {
-                    state.splitWarnings = state.splitWarnings || {};
-                    state.splitWarnings[splitState.lateSplitId] = true;
-                    showNotice(`${actor.name} is te laat op het mergepunt.`);
                 }
             }
         });
@@ -1750,33 +1635,11 @@
             if (actor && split && actor.points.length > 1) {
                 saveState();
                 const distance = findDistanceAlongRoute(actor.points, e.latlng);
-                if (state.splitAction.kind === 'start') {
-                    split.startDist = distance;
-                    if (Number.isFinite(Number(split.mergeDist)) && split.mergeDist <= distance) split.mergeDist = null;
-                }
-                if (state.splitAction.kind === 'merge') {
-                    if (!Number.isFinite(Number(split.startDist))) {
-                        showNotice('Kies eerst het startpunt van de split.');
-                        state.splitAction = null;
-                        state.drawing = false;
-                        map.dragging.enable();
-                        map.getContainer().style.cursor = '';
-                        return;
-                    }
-                    if (distance <= split.startDist) {
-                        showNotice('Het mergepunt moet verder op de hoofdroute liggen dan het startpunt.');
-                        state.splitAction = null;
-                        state.drawing = false;
-                        map.dragging.enable();
-                        map.getContainer().style.cursor = '';
-                        return;
-                    }
-                    split.mergeDist = distance;
-                }
+                if (state.splitAction.kind === 'start') split.startDist = distance;
+                if (state.splitAction.kind === 'merge') split.mergeDist = Math.max(split.startDist || 0, distance);
                 state.splitAction = null;
                 state.drawType = null;
                 state.drawing = false;
-                map.dragging.enable();
                 map.getContainer().style.cursor = '';
                 fullRedraw();
                 autoSave();
@@ -2015,8 +1878,7 @@
             defaultSpeed: 5,
             points: [],
             segments: [],
-            splits: [],
-            linkedTo: null
+            splits: []
         };
         state.actors.push(newActor);
         state.selectedActorId = newActor.id;
@@ -2347,7 +2209,7 @@
                         <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
                     </button>
                 </div>
-                <div class="text-xs text-slate-500 mt-1">${a.points.length} punten · ${formatTime(getActorSimulationEndTime(a))}${a.linkedTo?.primaryActorId ? ' · gekoppeld' : ''}${(a.splits || []).length ? ` · ${(a.splits || []).length} split` : ''}</div>
+                <div class="text-xs text-slate-500 mt-1">${a.points.length} punten · ${formatTime(getActorSimulationEndTime(a))}${(a.splits || []).length ? ` · ${(a.splits || []).length} split` : ''}</div>
             </div>
         `).join('');
     }
@@ -2398,41 +2260,6 @@
         autoSave();
     }
 
-    function linkActor(actorId, primaryId) {
-        const actor = state.actors.find(item => item.id === actorId);
-        const primary = state.actors.find(item => item.id === primaryId);
-        if (!actor || !primary || actor === primary) return;
-        let cursor = primary;
-        const seen = new Set([actorId]);
-        while (cursor?.linkedTo?.primaryActorId && !seen.has(cursor.id)) {
-            seen.add(cursor.id);
-            cursor = state.actors.find(item => item.id === cursor.linkedTo.primaryActorId);
-        }
-        if (seen.has(cursor?.id)) {
-            showNotice('Een actor kan niet aan een gekoppelde actor worden gekoppeld.', 'error');
-            return;
-        }
-        saveState();
-        actor.linkedTo = {
-            primaryActorId: primary.id,
-            unlinkDist: Math.round(routeDist(primary.points) * 0.35),
-            rejoinDist: Math.round(routeDist(primary.points) * 0.7)
-        };
-        fullRedraw();
-        updateUI(true);
-        autoSave();
-    }
-
-    function unlinkActor(actorId) {
-        const actor = state.actors.find(item => item.id === actorId);
-        if (!actor?.linkedTo) return;
-        saveState();
-        actor.linkedTo = null;
-        fullRedraw();
-        updateUI(true);
-        autoSave();
-    }
-
     function addActorSplit(actorId) {
         const actor = state.actors.find(item => item.id === actorId);
         if (!actor || actor.points.length < 2) {
@@ -2443,7 +2270,7 @@
         const total = routeDist(actor.points);
         const split = {
             id: crypto.randomUUID(), name: `Split ${(actor.splits || []).length + 1}`,
-        startDist: null, mergeDist: null, startTime: null, mergeTime: null,
+            startDist: 0, mergeDist: total, startTime: null, mergeTime: null,
             points: [], segments: []
         };
         actor.splits = actor.splits || [];
@@ -2470,7 +2297,6 @@
         state.splitAction = { actorId, splitId, kind };
         state.drawType = null;
         state.drawing = false;
-        map.dragging.disable();
         map.getContainer().style.cursor = 'crosshair';
         showNotice(`Klik op de hoofdroute voor het ${kind === 'start' ? 'startpunt' : 'mergepunt'}.`);
     }
@@ -2484,7 +2310,6 @@
         state.splitAction = null;
         state.drawType = 'split-alt';
         state.drawing = true;
-        map.dragging.disable();
         map.getContainer().style.cursor = 'crosshair';
         updateDrawButtonStyles();
         showNotice('Klik punten voor de alternatieve route; dubbelklik om te stoppen.');
@@ -2497,21 +2322,6 @@
         saveState();
         split.points = [];
         split.segments = [];
-        fullRedraw();
-        autoSave();
-    }
-
-    function deleteSplitPoint(event, actorId, splitId, index) {
-        if (event) {
-            event.stopPropagation();
-            event.preventDefault();
-        }
-        const actor = state.actors.find(item => item.id === actorId);
-        const split = actor?.splits?.find(item => item.id === splitId);
-        if (!split || index < 0 || index >= split.points.length) return;
-        saveState();
-        split.points.splice(index, 1);
-        split.segments.splice(Math.min(index, split.segments.length - 1), 1);
         fullRedraw();
         autoSave();
     }
@@ -2632,31 +2442,37 @@
         if (actor.points.length < 2) {
             html += '<p class="text-xs text-slate-500 italic bg-slate-50 p-3 rounded-lg border border-slate-200">Klik op "Acteur" bovenaan en teken eerst een route op de kaart.</p>';
         }
-        const linkedPrimary = actor.linkedTo?.primaryActorId
-            ? state.actors.find(item => item.id === actor.linkedTo.primaryActorId)
-            : null;
         html += `
             <div class="border-t border-slate-200 pt-3 mt-3">
                 <div class="flex items-center justify-between mb-2">
-                    <label class="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Actoren koppelen</label>
-                    ${linkedPrimary ? `<button onclick="unlinkActor('${actor.id}')" class="text-[10px] text-red-600 hover:bg-red-50 px-2 py-1 rounded">Ontkoppelen</button>` : ''}
+                    <label class="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Duo splits</label>
+                    <button onclick="addActorSplit('${actor.id}')" class="px-2 py-1 text-[10px] font-semibold text-indigo-700 bg-indigo-50 rounded hover:bg-indigo-100">+ Split</button>
                 </div>
-                ${linkedPrimary ? `
-                    <p class="text-[10px] text-slate-600 mb-2">Volgt <strong>${linkedPrimary.name}</strong> tot het ontkoppelpunt, gebruikt daarna de eigen route en voegt weer in.</p>
-                    <div class="grid grid-cols-2 gap-2 text-[10px] text-slate-600">
-                        <label>Ontkoppelen (m)<input type="number" min="0" value="${actor.linkedTo.unlinkDist ?? ''}" onchange="saveState();let a=state.actors.find(x=>x.id==='${actor.id}');a.linkedTo.unlinkDist=Math.max(0,parseFloat(this.value)||0);if(a.linkedTo.rejoinDist<=a.linkedTo.unlinkDist)a.linkedTo.rejoinDist=a.linkedTo.unlinkDist+1;fullRedraw();updateUI(true);autoSave();" class="w-full border border-indigo-200 rounded px-1.5 py-1 bg-white"></label>
-                        <label>Opnieuw invoegen (m)<input type="number" min="0" value="${actor.linkedTo.rejoinDist ?? ''}" onchange="saveState();let a=state.actors.find(x=>x.id==='${actor.id}');a.linkedTo.rejoinDist=Math.max((a.linkedTo.unlinkDist||0)+1,parseFloat(this.value)||0);fullRedraw();updateUI(true);autoSave();" class="w-full border border-indigo-200 rounded px-1.5 py-1 bg-white"></label>
-                    </div>
-                    <p class="text-[10px] text-slate-500 mt-1">De routepunten van beide acteurs blijven afzonderlijk bewerkbaar.</p>
-                ` : `
-                    <div class="flex gap-2">
-                        <select onchange="if(this.value){linkActor('${actor.id}',this.value);}" class="flex-1 border border-slate-300 rounded px-2 py-1.5 text-xs bg-white">
-                            <option value="">Kies primaire acteur…</option>
-                            ${state.actors.filter(item => item.id !== actor.id && item.points.length > 1 && !item.linkedTo?.primaryActorId).map(item => `<option value="${item.id}">${item.name}</option>`).join('')}
-                        </select>
-                    </div>
-                    <p class="text-[10px] text-slate-500 mt-1">Maak eerst twee routes. De gekoppelde acteur kan tussen de punten zijn eigen route volgen.</p>
-                `}
+                <div class="space-y-2">
+                    ${(actor.splits || []).map(split => `
+                        <div class="bg-indigo-50 border border-indigo-200 rounded-lg p-2.5">
+                            <div class="flex justify-between items-center mb-2">
+                                <input value="${split.name}" onchange="saveState();let s=state.actors.find(a=>a.id==='${actor.id}').splits.find(x=>x.id==='${split.id}');s.name=this.value;autoSave();"
+                                    class="bg-transparent text-xs font-bold text-indigo-900 min-w-0 w-32 border-b border-indigo-200 outline-none">
+                                <button onclick="removeActorSplit('${actor.id}','${split.id}')" class="text-red-500 text-xs">Verwijder</button>
+                            </div>
+                            <div class="grid grid-cols-2 gap-2 text-[10px] text-slate-600 mb-2">
+                                <label>Start (m)<input type="number" min="0" value="${Math.round(split.startDist || 0)}" onchange="saveState();let s=state.actors.find(a=>a.id==='${actor.id}').splits.find(x=>x.id==='${split.id}');s.startDist=Math.max(0,parseFloat(this.value)||0);s.mergeDist=Math.max(s.mergeDist||0,s.startDist);fullRedraw();autoSave();" class="w-full border border-indigo-200 rounded px-1.5 py-1 bg-white"></label>
+                                <label>Merge (m)<input type="number" min="0" value="${Math.round(split.mergeDist || 0)}" onchange="saveState();let s=state.actors.find(a=>a.id==='${actor.id}').splits.find(x=>x.id==='${split.id}');s.mergeDist=Math.max(s.startDist||0,parseFloat(this.value)||0);fullRedraw();autoSave();" class="w-full border border-indigo-200 rounded px-1.5 py-1 bg-white"></label>
+                            </div>
+                            <div class="grid grid-cols-2 gap-2 text-[10px] text-slate-600 mb-2">
+                                <label>Starttijd (sec)<input type="number" min="0" placeholder="auto" value="${split.startTime ?? ''}" onchange="saveState();let s=state.actors.find(a=>a.id==='${actor.id}').splits.find(x=>x.id==='${split.id}');s.startTime=this.value===''?null:Math.max(0,parseFloat(this.value)||0);autoSave();" class="w-full border border-indigo-200 rounded px-1.5 py-1 bg-white"></label>
+                                <label>Mergetijd (sec)<input type="number" min="0" placeholder="auto" value="${split.mergeTime ?? ''}" onchange="saveState();let s=state.actors.find(a=>a.id==='${actor.id}').splits.find(x=>x.id==='${split.id}');s.mergeTime=this.value===''?null:Math.max(0,parseFloat(this.value)||0);autoSave();" class="w-full border border-indigo-200 rounded px-1.5 py-1 bg-white"></label>
+                            </div>
+                            <div class="grid grid-cols-2 gap-1">
+                                <button onclick="setSplitPoint('${actor.id}','${split.id}','start')" class="py-1 bg-white border border-indigo-200 rounded text-[10px] text-indigo-700">Klik start op route</button>
+                                <button onclick="setSplitPoint('${actor.id}','${split.id}','merge')" class="py-1 bg-white border border-indigo-200 rounded text-[10px] text-indigo-700">Klik merge op route</button>
+                            </div>
+                            <button onclick="drawSplitAlternate('${actor.id}','${split.id}')" class="w-full mt-1 py-1.5 bg-indigo-600 text-white rounded text-[10px]">${split.points.length ? 'Alternatieve route aanpassen' : 'Teken alternatieve route'}</button>
+                            ${split.points.length ? `<button onclick="clearSplitAlternate('${actor.id}','${split.id}')" class="w-full mt-1 py-1 text-[10px] text-red-600 hover:bg-red-50 rounded">Wis alternatief (${split.points.length} punten)</button>` : '<p class="text-[10px] text-slate-500 mt-1">De route start bij start en eindigt bij merge; teken alleen de tussenpunten.</p>'}
+                        </div>
+                    `).join('')}
+                </div>
             </div>
         `;
         html += `</div></div></div>`;
@@ -2890,14 +2706,11 @@
         changeActorSegmentType,
         renameActor,
         changeActorColor,
-        linkActor,
-        unlinkActor,
         addActorSplit,
         removeActorSplit,
         setSplitPoint,
         drawSplitAlternate,
         clearSplitAlternate,
-        deleteSplitPoint,
         disableTriggerPlacement,
         enableTriggerPlacement,
         updateMapLayout,
