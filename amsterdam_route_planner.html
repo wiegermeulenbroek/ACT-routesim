@@ -1034,8 +1034,6 @@
         const rightPanel = document.getElementById('right-panel');
         const actorEditor = document.getElementById('actorEditor');
         const savedScrollTop = (preserveScroll && rightPanel) ? rightPanel.scrollTop : 0;
-        const currentSegmentIndex = actorEditor ? actorEditor.querySelector('[data-segment-index]')?.dataset?.segmentIndex : null;
-        const savedSegmentScroll = (preserveScroll && actorEditor) ? actorEditor.scrollTop : 0;
         
         document.getElementById('totalDistance').textContent = routeDist(state.boot) < 1000 ? Math.round(routeDist(state.boot)) + ' m' : (routeDist(state.boot) / 1000).toFixed(2) + ' km';
         document.getElementById('totalTime').textContent = formatTime(boatTime());
@@ -1047,20 +1045,6 @@
         if (preserveScroll && rightPanel) {
             rightPanel.scrollTop = savedScrollTop;
         }
-        if (preserveScroll && actorEditor) {
-            // Try to restore the segment that was being edited
-            if (currentSegmentIndex) {
-                const segmentEl = actorEditor.querySelector(`[data-segment-index="${currentSegmentIndex}"]`);
-                if (segmentEl) {
-                    segmentEl.scrollIntoView({ behavior: 'auto', block: 'nearest' });
-                } else {
-                    actorEditor.scrollTop = savedSegmentScroll;
-                }
-            } else {
-                actorEditor.scrollTop = savedSegmentScroll;
-            }
-        }
-        
         // Update visibility checkboxes state
         const checkboxes = document.querySelectorAll('input[type="checkbox"]');
         checkboxes.forEach(cb => {
@@ -1860,7 +1844,7 @@
     }
 
     function updateActorSpeedForType(actor, type) {
-        let speeds = { 'walk': 5, 'run': 12, 'bike': 10, 'car': 30 };
+        const speeds = { walk: 5, run: 12, bike: 10, car: 30 };
         actor.defaultSpeed = speeds[type] || 5;
         actor.defaultType = type;
         // Update ook alle segmenten naar het nieuwe type en snelheid
@@ -1871,15 +1855,17 @@
     }
 
     function updateActorSegmentSpeedForType(actor, segmentIndex, type) {
-        let speeds = { 'walk': 5, 'run': 12, 'bike': 10, 'car': 30 };
-        if (actor.segments[segmentIndex]) {
-            actor.segments[segmentIndex].type = type;
-            actor.segments[segmentIndex].speed = speeds[type] || 5;
-        }
+        const speeds = { walk: 5, run: 12, bike: 10, car: 30 };
+        const segment = actor.segments[segmentIndex] || {};
+        segment.type = type;
+        segment.speed = speeds[type] || 5;
+        actor.segments[segmentIndex] = segment;
     }
 
     function renderActorEditor() {
         let container = document.getElementById('actorEditor');
+        const segmentScroller = container.querySelector('.max-h-96.overflow-y-auto');
+        const savedSegmentScroll = segmentScroller ? segmentScroller.scrollTop : 0;
         let actor = state.actors.find(a => a.id === state.selectedActorId);
         if (!actor) {
             container.innerHTML = '<p class="text-sm text-slate-500 italic">Selecteer een acteur uit de linkerlijst om details te bewerken.</p>';
@@ -1998,6 +1984,8 @@
         }
         html += `</div></div></div>`;
         container.innerHTML = html;
+        const newSegmentScroller = container.querySelector('.max-h-96.overflow-y-auto');
+        if (newSegmentScroller) newSegmentScroller.scrollTop = savedSegmentScroll;
     }
 
     document.getElementById('muteBtn').addEventListener('click', () => {
