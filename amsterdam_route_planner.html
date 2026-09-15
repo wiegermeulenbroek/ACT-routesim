@@ -1004,6 +1004,23 @@
         return schedule[schedule.length - 1].point;
     }
 
+    function getActorTimeAtDistance(actor, targetDistance) {
+        const schedule = getActorSchedule(actor);
+        if (!schedule.length) return 0;
+        let remaining = Math.max(0, Number(targetDistance) || 0);
+        for (let i = 1; i < actor.points.length; i++) {
+            const segmentDistance = dist(actor.points[i - 1], actor.points[i]);
+            if (remaining <= segmentDistance) {
+                const start = schedule[i - 1];
+                const end = schedule[i];
+                const travelTime = end.time - start.endWait;
+                return start.endWait + (segmentDistance ? remaining / segmentDistance : 0) * travelTime;
+            }
+            remaining -= segmentDistance;
+        }
+        return schedule[schedule.length - 1].time;
+    }
+
     function getSplitRouteSchedule(split, actor, startPoint) {
         const mergePoint = pointAtDistance(actor.points, Number(split.mergeDist) || 0);
         const points = [startPoint].concat(split.points || []);
@@ -1030,9 +1047,9 @@
         const startDist = Math.max(0, Math.min(totalDist, Number(split.startDist) || 0));
         const mergeDist = Math.max(startDist, Math.min(totalDist, Number(split.mergeDist) || 0));
         const mainTotal = mainSchedule[mainSchedule.length - 1]?.time || 0;
-        const startTime = Number.isFinite(Number(split.startTime)) ? Number(split.startTime) :
+        const startTime = split.startTime !== null && split.startTime !== undefined && Number.isFinite(Number(split.startTime)) ? Number(split.startTime) :
             getActorTimeAtDistance(actor, startDist);
-        const mergeTime = Number.isFinite(Number(split.mergeTime)) ? Number(split.mergeTime) :
+        const mergeTime = split.mergeTime !== null && split.mergeTime !== undefined && Number.isFinite(Number(split.mergeTime)) ? Number(split.mergeTime) :
             getActorTimeAtDistance(actor, mergeDist);
         const startPoint = pointAtDistance(actor.points, startDist);
         const mergePoint = pointAtDistance(actor.points, mergeDist);
@@ -1069,8 +1086,8 @@
             const total = routeDist(actor.points);
             const start = Math.max(0, Math.min(total, Number(split.startDist) || 0));
             const merge = Math.max(start, Math.min(total, Number(split.mergeDist) || 0));
-            const startTime = Number.isFinite(Number(split.startTime)) ? Number(split.startTime) : (total ? start / total * base : 0);
-            const mergeTime = Number.isFinite(Number(split.mergeTime)) ? Number(split.mergeTime) : (total ? merge / total * base : startTime);
+            const startTime = split.startTime !== null && split.startTime !== undefined && Number.isFinite(Number(split.startTime)) ? Number(split.startTime) : getActorTimeAtDistance(actor, start);
+            const mergeTime = split.mergeTime !== null && split.mergeTime !== undefined && Number.isFinite(Number(split.mergeTime)) ? Number(split.mergeTime) : getActorTimeAtDistance(actor, merge);
             const startPoint = pointAtDistance(actor.points, start);
             const alt = getSplitRouteSchedule(split, actor, startPoint);
             const join = Math.max(mergeTime, startTime + (alt[alt.length - 1]?.time || 0));
@@ -1525,8 +1542,11 @@
                     const split = (actor.splits || []).find(item => item.id === splitState.splitId);
                     if (split && split.segments?.length) {
                         const splitSchedule = getSplitRouteSchedule(split, actor, pointAtDistance(actor.points, Number(split.startDist) || 0));
+                        const splitElapsed = state.simTime - (split.startTime !== null && split.startTime !== undefined && Number.isFinite(Number(split.startTime))
+                            ? Number(split.startTime)
+                            : getActorTimeAtDistance(actor, Number(split.startDist) || 0));
                         for (let i = 0; i < splitSchedule.length - 1; i++) {
-                            if (state.simTime >= splitSchedule[i].endWait && state.simTime <= splitSchedule[i + 1].time) {
+                            if (splitElapsed >= splitSchedule[i].endWait && splitElapsed <= splitSchedule[i + 1].time) {
                                 splitType = split.segments[i]?.type || splitType;
                                 break;
                             }
@@ -2768,6 +2788,8 @@
         updateActorSpeedForType,
         updateActorSegmentSpeedForType,
         changeActorSegmentType,
+        getActorTimeAtDistance,
+        getActorSplitState,
         renameActor,
         changeActorColor,
         addActorSplit,
