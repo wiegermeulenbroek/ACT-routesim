@@ -894,8 +894,23 @@
         let container = document.getElementById('timelineBlocks');
         container.innerHTML = '';
         state.songs.forEach(song => {
-            let left = (song.startTime / totalTime) * 100;
-            let width = (song.duration / totalTime) * 100;
+            // Gebruik startDist en endDist voor positiebepaling als die beschikbaar zijn (drag & drop)
+            let left, width;
+            if (song.startDist !== undefined && song.endDist !== undefined) {
+                const totalDist = routeDist(state.boot);
+                if (totalDist > 0) {
+                    left = (song.startDist / totalDist) * 100;
+                    width = ((song.endDist - song.startDist) / totalDist) * 100;
+                } else {
+                    left = 0;
+                    width = 0;
+                }
+            } else {
+                // Fallback naar tijd-gebaseerde positie voor handmatig ingevoerde nummers
+                left = (song.startTime / totalTime) * 100;
+                width = (song.duration / totalTime) * 100;
+            }
+            
             let div = document.createElement('div');
             div.className = 'song-block pointer-events-auto';
             div.style.left = left + '%';
@@ -1452,31 +1467,54 @@
     // Global audio state management
     let activeAudioElement = null;
     let activeSongId = null;
-    let audioStartPosition = 0; // Waar in het nummer we begonnen (in seconden)
-    let audioStartTime = 0;     // simulatietijd waarop we begonnen met afspelen
+    let lastKnownBoatDist = 0;
+    let audioOffsetInSong = 0; // Positie in het nummer toen we startten met afspelen
+    let boatDistWhenStarted = 0; // Bootpositie toen we startten met afspelen
 
     function stopAllAudio() {
         if (activeAudioElement) {
             activeAudioElement.pause();
+            activeAudioElement.currentTime = 0;
             activeAudioElement.remove();
             activeAudioElement = null;
         }
         activeSongId = null;
-        audioStartPosition = 0;
-        audioStartTime = 0;
+        lastKnownBoatDist = 0;
+        audioOffsetInSong = 0;
+        boatDistWhenStarted = 0;
     }
 
     function pauseAudio() {
         if (activeAudioElement && !activeAudioElement.paused) {
-            // Sla de huidige positie op
-            audioStartPosition = activeAudioElement.currentTime;
+            // Sla de huidige positie op t.o.v. de bootpositie
+            audioOffsetInSong = activeAudioElement.currentTime;
+            boatDistWhenStarted = lastKnownBoatDist;
             activeAudioElement.pause();
         }
     }
 
     function resumeAudio() {
-        if (activeAudioElement && activeAudioElement.paused) {
-            activeAudioElement.play().catch(e => console.log('Audio resume blocked:', e));
+        if (activeAudioElement && activeAudioElement.paused && activeSongId) {
+            // Zoek het nummer opnieuw op
+            const song = state.songs.find(s => s.id === activeSongId);
+            if (song && song.startDist !== undefined && song.endDist !== undefined) {
+                const totalDist = routeDist(state.boot);
+                const boatSpeed = parseFloat(document.getElementById('boatSpeed').value) || 6;
+                const totalTime = totalDist / (boatSpeed * 1000 / 3600);
+                
+                if (totalTime > 0) {
+                    const currentBoatDist = (state.simTime / totalTime) * totalDist;
+                    
+                    // Bereken waar we moeten zijn in het nummer gebaseerd op huidige bootpositie
+                    const segmentLength = song.endDist - song.startDist;
+                    const progressInSegment = Math.max(0, currentBoatDist - song.startDist);
+                    const progressRatio = Math.min(1, Math.max(0, progressInSegment / segmentLength));
+                    const expectedTime = progressRatio * song.duration;
+                    
+                    activeAudioElement.currentTime = expectedTime;
+                    activeAudioElement.play().catch(e => console.log('Audio resume blocked:', e));
+                }
+            }
         }
     }
 
@@ -1487,10 +1525,11 @@
         const boatSpeed = parseFloat(document.getElementById('boatSpeed').value) || 6;
         const totalTime = totalDist / (boatSpeed * 1000 / 3600);
         
-        if (totalTime <= 0) return;
+        if (totalTime <= 0 || totalDist <= 0) return;
         
         // Calculate current boat distance along route
         const currentBoatDist = (state.simTime / totalTime) * totalDist;
+        lastKnownBoatDist = currentBoatDist;
         
         // Find which song segment should be playing based on boat position
         let targetSong = null;
@@ -1499,8 +1538,9 @@
         for (let song of state.songs) {
             // Check if this song has distance-based positioning (from drag & drop)
             if (song.startDist !== undefined && song.endDist !== undefined) {
-                // Check if boat is within this song's segment
-                if (currentBoatDist >= song.startDist && currentBoatDist < song.endDist) {
+                // Check if boat is within this song's segment (met kleine marge)
+                const margin = 5; // 5 meter marge
+                if (currentBoatDist >= song.startDist - margin && currentBoatDist < song.endDist + margin) {
                     targetSong = song;
                     targetFile = song.fileId ? state.uploadedMusic.find(f => f.id === song.fileId) : null;
                     break;
@@ -1514,21 +1554,24 @@
             return;
         }
         
-        // If we're already playing the correct song, just let it continue
+        // Bereken waar we moeten zijn in het nummer
+        const segmentLength = targetSong.endDist - targetSong.startDist;
+        const progressInSegment = Math.max(0, currentBoatDist - targetSong.startDist);
+        const progressRatio = Math.min(1, Math.max(0, progressInSegment / segmentLength));
+        const expectedTime = progressRatio * targetSong.duration;
+        
+        // If we're already playing the correct song
         if (activeAudioElement && activeSongId === targetSong.id) {
-            // Check if audio is still valid and not ended
-            if (activeAudioElement.ended || activeAudioElement.paused) {
-                // Calculate where we should be in the song
-                const segmentLength = targetSong.endDist - targetSong.startDist;
-                const progressInSegment = currentBoatDist - targetSong.startDist;
-                const progressRatio = progressInSegment / segmentLength;
-                const expectedTime = progressRatio * targetSong.duration;
-                
-                // Restart from current position
+            // Check if audio needs to be restarted (was paused or ended)
+            if (activeAudioElement.paused || activeAudioElement.ended) {
                 activeAudioElement.currentTime = expectedTime;
-                if (!activeAudioElement.paused && !activeAudioElement.ended) {
-                    activeAudioElement.play().catch(e => console.log('Audio play blocked:', e));
-                }
+                activeAudioElement.play().catch(e => console.log('Audio play blocked:', e));
+            }
+            // Laat het nummer gewoon spelen - geen continue herpositionering behalve bij grote afwijkingen
+            const timeDiff = Math.abs(activeAudioElement.currentTime - expectedTime);
+            if (timeDiff > 0.5) {
+                // Grote afwijking, corrigeer
+                activeAudioElement.currentTime = expectedTime;
             }
             return;
         }
@@ -1543,13 +1586,8 @@
         const audio = new Audio(audioUrl);
         audio.classList.add('uploaded-audio');
         
-        // Calculate where we are within the song (in seconds)
-        const segmentLength = targetSong.endDist - targetSong.startDist;
-        const progressInSegment = currentBoatDist - targetSong.startDist;
-        const progressRatio = Math.max(0, progressInSegment / segmentLength);
-        const startTime = progressRatio * targetSong.duration;
-        
-        audio.currentTime = Math.max(0, Math.min(startTime, targetSong.duration - 0.1));
+        // Start positie in het nummer
+        audio.currentTime = Math.max(0, Math.min(expectedTime, targetSong.duration - 0.1));
         
         // IMPORTANT: Keep natural pitch regardless of simulation speed
         audio.preservesPitch = true;
@@ -1561,8 +1599,8 @@
         
         activeAudioElement = audio;
         activeSongId = targetSong.id;
-        audioStartPosition = startTime;
-        audioStartTime = state.simTime;
+        audioOffsetInSong = expectedTime;
+        boatDistWhenStarted = currentBoatDist;
         
         // Handle audio ending naturally
         audio.addEventListener('ended', () => {
