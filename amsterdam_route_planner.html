@@ -263,6 +263,7 @@
             console.warn('Basemap tile could not be loaded', event.coords);
         });
         
+        const routeLayer = L.layerGroup().addTo(map);
         const actorLayer = L.layerGroup().addTo(map);
         const musicLayer = L.layerGroup().addTo(map);
         const simLayer = L.layerGroup().addTo(map);
@@ -688,13 +689,14 @@
         actorLayer.clearLayers();
         musicLayer.clearLayers();
 
-        // Teken bootroute lijn altijd
+        // Teken de bootroute lijn zodra er minstens twee punten zijn.
         if (state.boot.length > 1) {
             L.polyline(state.boot, { color: '#1e293b', weight: 5, opacity: 0.8 }).addTo(routeLayer);
-            
-            // Teken alleen bootroute punten als visibilities.showBootRoutePoints true is
-            if (visibilities.showBootRoutePoints) {
-                state.boot.forEach((p, i) => {
+        }
+
+        // Teken ook het eerste punt direct, zodat feedback zichtbaar is na de eerste klik.
+        if (visibilities.showBootRoutePoints) {
+            state.boot.forEach((p, i) => {
                     let marker = L.marker(p, {
                         icon: L.divIcon({
                             className: 'route-point-marker',
@@ -729,8 +731,7 @@
                         if (i === 0 || i === state.boot.length - 1) return;
                         deleteRoutePoint(null, i, 'boot');
                     });
-                });
-            }
+            });
         }
 
         // Teken acteur routes en punten
@@ -739,7 +740,7 @@
                 L.polyline(actor.points, { color: actor.color, weight: 4, dashArray: '8, 6', opacity: 0.7 }).addTo(actorLayer);
             }
             
-            // Teken alleen acteur route punten als visibilities.showActorRoutePoints true is
+            // Teken ook het eerste acteurpunt direct na de eerste klik.
             if (visibilities.showActorRoutePoints) {
                 actor.points.forEach((p, i) => {
                     let marker = L.marker(p, {
@@ -1094,7 +1095,6 @@
         if (state.drawType === type) {
             state.drawType = null;
             state.drawing = false;
-            map.dragging.enable();
             document.getElementById('drawBootBtn').classList.remove('btn-primary', 'text-white');
             document.getElementById('drawBootBtn').classList.add('bg-slate-100', 'text-slate-700');
             document.getElementById('drawActorBtn').classList.remove('btn-primary', 'text-white');
@@ -1106,7 +1106,6 @@
             }
             state.drawType = type;
             state.drawing = true;
-            map.dragging.disable();
             map.getContainer().style.cursor = 'crosshair';
             document.getElementById('drawBootBtn').classList.remove('bg-slate-100', 'text-slate-700');
             if (type === 'boot') {
