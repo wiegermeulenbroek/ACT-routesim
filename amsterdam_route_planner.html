@@ -2002,6 +2002,33 @@
         createNewProject();
     }
     renderProjectList();
+
+    // Inline handlers in dynamically rendered controls resolve names on window.
+    // Keep the existing handlers working while the app remains a single HTML file.
+    Object.assign(window, {
+        state,
+        visibilities,
+        createNewProject,
+        toggleDraw,
+        clearRoutes,
+        toggleMusicList,
+        addSong,
+        handleMusicUpload,
+        addActor,
+        loadProject,
+        renameProject,
+        deleteProject,
+        deleteRoutePoint,
+        saveState,
+        fullRedraw,
+        autoSave,
+        stopAllAudio,
+        updateUI,
+        updateActorSpeedForType,
+        updateActorSegmentSpeedForType,
+        disableTriggerPlacement,
+        enableTriggerPlacement
+    });
     }); // Sluit de DOMContentLoaded listener
 </script>
 </body>
