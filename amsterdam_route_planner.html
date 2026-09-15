@@ -1013,7 +1013,9 @@
         points.slice(1).forEach((point, index) => {
             const segment = split.segments[index] || {};
             current += (dist(points[index], point) / 1000) / (segment.speed || actor.defaultSpeed || 5) * 3600;
-            schedule.push({ time: current, point, endWait: current });
+            const endWait = current + (Number(segment.waitTime) || 0);
+            schedule.push({ time: current, point, endWait });
+            current = endWait;
         });
         return schedule;
     }
@@ -2326,6 +2328,25 @@
         autoSave();
     }
 
+    function updateSplitSegment(actorId, splitId, segmentIndex, field, value) {
+        const actor = state.actors.find(item => item.id === actorId);
+        const split = actor?.splits?.find(item => item.id === splitId);
+        if (!split) return;
+        saveState();
+        while (split.segments.length <= segmentIndex) {
+            split.segments.push({ speed: actor.defaultSpeed || 5, type: actor.defaultType || 'walk', waitTime: 0 });
+        }
+        if (field === 'speed') split.segments[segmentIndex].speed = Math.max(0.1, parseFloat(value) || actor.defaultSpeed || 5);
+        if (field === 'type') {
+            split.segments[segmentIndex].type = value;
+            updateActorSegmentSpeedForType(split, segmentIndex, value);
+        }
+        if (field === 'waitTime') split.segments[segmentIndex].waitTime = Math.max(0, parseFloat(value) || 0);
+        fullRedraw();
+        updateUI(true);
+        autoSave();
+    }
+
     function renderActorEditor() {
         let container = document.getElementById('actorEditor');
         const segmentScroller = container.querySelector('.max-h-96.overflow-y-auto');
@@ -2467,6 +2488,30 @@
                             <div class="grid grid-cols-2 gap-1">
                                 <button onclick="setSplitPoint('${actor.id}','${split.id}','start')" class="py-1 bg-white border border-indigo-200 rounded text-[10px] text-indigo-700">Klik start op route</button>
                                 <button onclick="setSplitPoint('${actor.id}','${split.id}','merge')" class="py-1 bg-white border border-indigo-200 rounded text-[10px] text-indigo-700">Klik merge op route</button>
+                            </div>
+                            <div class="mt-2 space-y-1.5">
+                                <p class="text-[10px] font-semibold text-indigo-900">Splitroute-delen</p>
+                                ${Array.from({ length: (split.points || []).length + 1 }, (_, segmentIndex) => {
+                                    const segment = split.segments[segmentIndex] || { type: actor.defaultType || 'walk', speed: actor.defaultSpeed || 5, waitTime: 0 };
+                                    return `
+                                    <div class="bg-white border border-indigo-100 rounded p-2">
+                                        <div class="text-[10px] text-slate-500 mb-1">Deel ${segmentIndex + 1}</div>
+                                        <div class="grid grid-cols-2 gap-1.5">
+                                            <select onchange="updateSplitSegment('${actor.id}','${split.id}',${segmentIndex},'type',this.value)" class="border border-slate-200 rounded px-1.5 py-1 text-[10px]">
+                                                <option value="walk" ${segment.type === 'walk' ? 'selected' : ''}>Lopen</option>
+                                                <option value="run" ${segment.type === 'run' ? 'selected' : ''}>Rennen</option>
+                                                <option value="bike" ${segment.type === 'bike' ? 'selected' : ''}>Fietsen</option>
+                                                <option value="car" ${segment.type === 'car' ? 'selected' : ''}>Auto</option>
+                                            </select>
+                                            <label class="text-[10px] text-slate-500">km/u
+                                                <input type="number" min="0.1" step="0.1" value="${segment.speed || actor.defaultSpeed || 5}" onchange="updateSplitSegment('${actor.id}','${split.id}',${segmentIndex},'speed',this.value)" class="w-full border border-slate-200 rounded px-1.5 py-1 text-[10px]">
+                                            </label>
+                                        </div>
+                                        <label class="text-[10px] text-slate-500 block mt-1">Wachttijd (seconden)
+                                            <input type="number" min="0" step="1" value="${segment.waitTime || 0}" onchange="updateSplitSegment('${actor.id}','${split.id}',${segmentIndex},'waitTime',this.value)" class="w-full border border-slate-200 rounded px-1.5 py-1 text-[10px]">
+                                        </label>
+                                    </div>`;
+                                }).join('')}
                             </div>
                             <button onclick="drawSplitAlternate('${actor.id}','${split.id}')" class="w-full mt-1 py-1.5 bg-indigo-600 text-white rounded text-[10px]">${split.points.length ? 'Alternatieve route aanpassen' : 'Teken alternatieve route'}</button>
                             ${split.points.length ? `<button onclick="clearSplitAlternate('${actor.id}','${split.id}')" class="w-full mt-1 py-1 text-[10px] text-red-600 hover:bg-red-50 rounded">Wis alternatief (${split.points.length} punten)</button>` : '<p class="text-[10px] text-slate-500 mt-1">De route start bij start en eindigt bij merge; teken alleen de tussenpunten.</p>'}
@@ -2711,6 +2756,7 @@
         setSplitPoint,
         drawSplitAlternate,
         clearSplitAlternate,
+        updateSplitSegment,
         disableTriggerPlacement,
         enableTriggerPlacement,
         updateMapLayout,
