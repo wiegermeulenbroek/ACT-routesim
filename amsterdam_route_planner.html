@@ -468,7 +468,9 @@
 
     function openProjectNameDialog(action, currentName = '') {
         projectNameDialogAction = action;
-        document.getElementById('project-name-title').textContent = action.type === 'rename' ? 'Project hernoemen' : 'Nieuw project';
+        document.getElementById('project-name-title').textContent =
+            action.type === 'rename' ? 'Project hernoemen' :
+            action.type === 'actor-rename' ? 'Acteur hernoemen' : 'Nieuw project';
         const input = document.getElementById('project-name-input');
         input.value = currentName;
         document.getElementById('project-name-dialog').classList.remove('hidden');
@@ -494,6 +496,13 @@
             project.updatedAt = Date.now();
             saveProjects(projects);
             renderProjectList();
+        } else if (action.type === 'actor-rename') {
+            const actor = state.actors.find(a => a.id === action.actorId);
+            if (!actor) return;
+            saveState();
+            actor.name = name;
+            updateUI(true);
+            autoSave();
         } else {
             createNewProject(name);
         }
@@ -1878,12 +1887,7 @@
     function renameActor(actorId) {
         const actor = state.actors.find(a => a.id === actorId);
         if (!actor) return;
-        const name = prompt('Naam van acteur:', actor.name);
-        if (!name || !name.trim() || name.trim() === actor.name) return;
-        saveState();
-        actor.name = name.trim();
-        updateUI(true);
-        autoSave();
+        openProjectNameDialog({ type: 'actor-rename', actorId }, actor.name);
     }
 
     function changeActorColor(event, actorId) {
