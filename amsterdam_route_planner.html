@@ -1828,8 +1828,11 @@
                  class="p-3 rounded-lg border cursor-pointer transition-all ${state.selectedActorId === a.id ? 'bg-gradient-to-br from-indigo-50 to-purple-50 border-indigo-400 ring-2 ring-indigo-300' : 'bg-white border-slate-200 hover:border-slate-300 hover:shadow-sm'}">
                 <div class="flex items-center justify-between">
                     <div class="flex items-center gap-2">
-                        <input type="color" value="${a.color}" onchange="saveState();let actor=state.actors.find(x=>x.id==='${a.id}');actor.color=this.value;renderActorList();fullRedraw();autoSave();" class="w-6 h-8 rounded cursor-pointer border-0 p-0" title="Kies kleur">
+                        <input type="color" value="${a.color}" onclick="event.stopPropagation()" onchange="changeActorColor(event, '${a.id}')" class="w-6 h-8 rounded cursor-pointer border-0 p-0" title="Kies kleur">
                         <span class="text-sm font-semibold text-slate-800">${a.name}</span>
+                        <button onclick="event.stopPropagation();renameActor('${a.id}')" class="text-slate-400 hover:text-indigo-600 p-1 rounded hover:bg-indigo-50" title="Acteur hernoemen">
+                            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/></svg>
+                        </button>
                     </div>
                     <button onclick="event.stopPropagation();selectActorAndToggleDraw('${a.id}')" class="${state.drawType === 'actor' && state.selectedActorId === a.id ? 'btn-primary text-white' : 'bg-slate-100 text-slate-700'} text-[10px] px-2 py-1 rounded hover:bg-indigo-100 transition-colors">
                         ${state.drawType === 'actor' && state.selectedActorId === a.id ? 'Stop' : 'Route'}
@@ -1860,6 +1863,38 @@
         segment.type = type;
         segment.speed = speeds[type] || 5;
         actor.segments[segmentIndex] = segment;
+    }
+
+    function changeActorSegmentType(actorId, segmentIndex, type) {
+        const actor = state.actors.find(a => a.id === actorId);
+        if (!actor) return;
+        saveState();
+        updateActorSegmentSpeedForType(actor, segmentIndex, type);
+        fullRedraw();
+        updateUI(true);
+        autoSave();
+    }
+
+    function renameActor(actorId) {
+        const actor = state.actors.find(a => a.id === actorId);
+        if (!actor) return;
+        const name = prompt('Naam van acteur:', actor.name);
+        if (!name || !name.trim() || name.trim() === actor.name) return;
+        saveState();
+        actor.name = name.trim();
+        updateUI(true);
+        autoSave();
+    }
+
+    function changeActorColor(event, actorId) {
+        event.stopPropagation();
+        const actor = state.actors.find(a => a.id === actorId);
+        if (!actor || actor.color === event.target.value) return;
+        saveState();
+        actor.color = event.target.value;
+        fullRedraw();
+        updateUI(true);
+        autoSave();
     }
 
     function renderActorEditor() {
@@ -1915,7 +1950,7 @@
                         </div>
                         <div>
                             <label class="text-[10px] text-slate-500 block mb-1">Type</label>
-                            <select onchange="saveState();let a=state.actors.find(x=>x.id==='${actor.id}');a.segments[${i-1}].type=this.value;updateActorSegmentSpeedForType(a, i-1, this.value);renderActorEditor();autoSave();"
+                            <select onchange="changeActorSegmentType('${actor.id}', ${i-1}, this.value)"
                                 class="w-full border border-slate-300 rounded px-2 py-1.5 text-sm focus:ring-1 focus:ring-indigo-500 outline-none bg-white input-modern">
                                 <option value="walk" ${seg.type === 'walk' ? 'selected' : ''}>Lopen</option>
                                 <option value="run" ${seg.type === 'run' ? 'selected' : ''}>Rennen</option>
@@ -2193,6 +2228,9 @@
         updateUI,
         updateActorSpeedForType,
         updateActorSegmentSpeedForType,
+        changeActorSegmentType,
+        renameActor,
+        changeActorColor,
         disableTriggerPlacement,
         enableTriggerPlacement,
         updateMapLayout,
