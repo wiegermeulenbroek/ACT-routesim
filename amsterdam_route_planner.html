@@ -822,6 +822,8 @@
         });
     }
 
+    let activeSongRouteDrag = null;
+
     function fullRedraw() {
         routeLayer.clearLayers();
         actorLayer.clearLayers();
@@ -959,6 +961,12 @@
                         segmentLine.on('mousedown', (e) => {
                             isDragging = true;
                             dragStartDist = findDistanceAlongRoute(state.boot, e.latlng);
+                            activeSongRouteDrag = {
+                                songId: song.id,
+                                dragStartDist,
+                                originalStartDist: startDist,
+                                songLength: endDist - startDist
+                            };
                             map.dragging.disable();
                             L.DomEvent.disableClickPropagation(e.originalEvent);
                             saveState();
@@ -976,18 +984,19 @@
                         });
 
                         map.on('mousemove', (e) => {
-                            if (!isDragging) return;
+                            if (!activeSongRouteDrag || activeSongRouteDrag.songId !== song.id) return;
                             let newDist = findDistanceAlongRoute(state.boot, e.latlng);
-                            let deltaDist = newDist - dragStartDist;
-                            let newStartDist = startDist + deltaDist;
-                            newStartDist = Math.max(0, Math.min(totalDist - (endDist - startDist), newStartDist));
+                            let deltaDist = newDist - activeSongRouteDrag.dragStartDist;
+                            let newStartDist = activeSongRouteDrag.originalStartDist + deltaDist;
+                            newStartDist = Math.max(0, Math.min(totalDist - activeSongRouteDrag.songLength, newStartDist));
                             song.startDist = newStartDist;
-                            song.endDist = newStartDist + (endDist - startDist);
+                            song.endDist = newStartDist + activeSongRouteDrag.songLength;
                             fullRedraw();
                         });
 
                         map.on('mouseup', () => {
-                            if (isDragging) {
+                            if (activeSongRouteDrag && activeSongRouteDrag.songId === song.id) {
+                                activeSongRouteDrag = null;
                                 isDragging = false;
                                 map.dragging.enable();
                                 autoSave();
