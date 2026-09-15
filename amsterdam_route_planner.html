@@ -395,9 +395,12 @@
         const rightCollapsed = document.getElementById('right-panel').classList.contains('panel-collapsed');
         const timelineVisible = visibilities.showTimeline;
         const mapElement = document.getElementById('map');
+        const panelBottom = timelineVisible ? '58px' : '0';
         mapElement.style.left = leftCollapsed ? '0' : '20rem';
         mapElement.style.right = rightCollapsed ? '0' : '24rem';
         mapElement.style.bottom = timelineVisible ? '58px' : '0';
+        document.getElementById('left-panel').style.bottom = panelBottom;
+        document.getElementById('right-panel').style.bottom = panelBottom;
         document.getElementById('left-toggle').style.left = leftCollapsed ? '0' : '320px';
         document.getElementById('right-toggle').style.right = rightCollapsed ? '0' : '384px';
         document.getElementById('left-toggle').textContent = leftCollapsed ? '›' : '‹';
