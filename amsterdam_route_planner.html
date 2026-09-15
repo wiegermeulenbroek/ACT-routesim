@@ -1057,12 +1057,12 @@
             let boatPos = pointAtDistance(state.boot, (state.simTime / totalTime) * routeDist(state.boot));
             if (boatPos) {
                 L.circleMarker(boatPos, {
-                    radius: 12, color: '#ffffff', fillColor: '#3b82f6', fillOpacity: 1, weight: 3
+                    radius: 12, color: '#ffffff', fillColor: '#3b82f6', fillOpacity: 1, weight: 3, interactive: false
                 }).addTo(simLayer);
                 
                 // Alleen de eerste cirkel met pulsatie-effect
                 L.circleMarker(boatPos, {
-                    radius: 12, color: '#3b82f6', fillColor: '#3b82f6', fillOpacity: 0.3, weight: 0
+                    radius: 12, color: '#3b82f6', fillColor: '#3b82f6', fillOpacity: 0.3, weight: 0, interactive: false
                 }).addTo(simLayer);
             }
         }
@@ -1928,42 +1928,31 @@
         }
     });
     
-    // Shift+Klik op map om boot direct naar die positie te verplaatsen (zonder andere click handlers te storen)
+    function seekBoatToNearestRoutePoint(clickedPos) {
+        if (state.boot.length < 2) return;
+
+        const totalDist = routeDist(state.boot);
+        const totalTime = boatTime();
+        const bestAccDist = findDistanceAlongRoute(state.boot, clickedPos);
+        state.simTime = (bestAccDist / totalDist) * totalTime;
+        updateSimulationMarkers();
+        updateTimeline();
+    }
+
+    // Capture shift-clicks before route markers and music segments can consume them.
+    // The nearest point on the route is used, so the clickable area is the whole map.
+    map.getContainer().addEventListener('click', (event) => {
+        if (!event.shiftKey || state.boot.length < 2) return;
+        event.__boatSeekHandled = true;
+        seekBoatToNearestRoutePoint(map.mouseEventToLatLng(event));
+    }, true);
+
+    // Shift+Klik op map om boot direct naar de dichtstbijzijnde routepositie te springen.
     map.on('click', (e) => {
+        if (e.originalEvent && e.originalEvent.__boatSeekHandled) return;
         // Controleer of shift ingedrukt is en er een bootroute bestaat
         if (e.originalEvent && e.originalEvent.shiftKey && state.boot.length >= 2) {
-            const clickedPos = e.latlng;
-            
-            // Bereken totale afstand en tijd
-            const totalDist = routeDist(state.boot);
-            const totalTime = boatTime();
-            
-            // Vind het punt op de route dat het dichtst bij de klikpositie ligt
-            let minDist = Infinity;
-            let bestAccDist = 0;
-            let accDist = 0;
-            
-            for (let i = 1; i < state.boot.length; i++) {
-                let p1 = state.boot[i - 1], p2 = state.boot[i];
-                let segLen = dist(p1, p2);
-                let x = clickedPos.lng - p1.lng, y = clickedPos.lat - p1.lat;
-                let dx = p2.lng - p1.lng, dy = p2.lat - p1.lat;
-                let t = Math.max(0, Math.min(1, (x * dx + y * dy) / (dx * dx + dy * dy)));
-                let projLat = p1.lat + t * dy, projLng = p1.lng + t * dx;
-                let dToTarget = dist(clickedPos, L.latLng(projLat, projLng));
-                
-                if (dToTarget < minDist) {
-                    minDist = dToTarget;
-                    bestAccDist = accDist + t * segLen;
-                }
-                accDist += segLen;
-            }
-            
-            // Bereken de simTime die overeenkomt met deze afstand
-            const newSimTime = (bestAccDist / totalDist) * totalTime;
-            state.simTime = newSimTime;
-            updateSimulationMarkers();
-            updateTimeline();
+            seekBoatToNearestRoutePoint(e.latlng);
             return; // Stop verdere verwerking
         }
         
