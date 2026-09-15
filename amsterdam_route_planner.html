@@ -66,6 +66,18 @@
         .btn-primary:active { transform: translateY(0); }
         .input-modern { transition: all 0.15s; }
         .input-modern:focus { box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.1); }
+        .panel-toggle { position: absolute; top: 12px; width: 28px; height: 42px; z-index: 20; border: 1px solid #cbd5e1; background: white; color: #475569; box-shadow: 0 2px 8px rgba(15,23,42,0.15); }
+        .panel-toggle:hover { background: #eef2ff; color: #4338ca; }
+        #left-panel { transition: transform 0.2s ease, width 0.2s ease; }
+        #right-panel { transition: transform 0.2s ease, width 0.2s ease; }
+        #left-panel.panel-collapsed { transform: translateX(-100%); }
+        #right-panel.panel-collapsed { transform: translateX(100%); }
+        #left-panel.panel-collapsed .panel-toggle { left: 320px; right: auto; transform: none; }
+        #right-panel.panel-collapsed .panel-toggle { left: -28px; right: auto; transform: none; }
+        #map { transition: left 0.2s ease, right 0.2s ease, bottom 0.2s ease; }
+        #bottom-timeline { transition: transform 0.2s ease; }
+        #bottom-timeline.timeline-hidden { transform: translateY(100%); }
+        #bottom-timeline.timeline-hidden { pointer-events: none; }
     </style>
 </head>
 <body class="bg-slate-50 text-slate-800 h-screen flex flex-col overflow-hidden">
@@ -115,7 +127,8 @@
     </header>
 
     <div class="flex flex-1 overflow-hidden h-full" style="margin-top: 64px;">
-        <aside class="w-80 bg-white border-r border-slate-200 flex flex-col overflow-y-auto relative" style="z-index: 10;">
+        <aside id="left-panel" class="w-80 bg-white border-r border-slate-200 flex flex-col overflow-y-auto relative" style="z-index: 10;">
+            <button class="panel-toggle right-0 translate-x-full rounded-r-lg" onclick="togglePanel('left')" title="Linkermenu inklappen">‹</button>
             <div class="p-4 border-b border-slate-200 bg-gradient-to-br from-slate-50 to-slate-100">
                 <div class="flex items-center justify-between mb-3">
                     <h3 class="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Projecten</h3>
@@ -195,6 +208,10 @@
                         <input type="checkbox" ${visibilities.showTriggers ? 'checked' : ''} onchange="visibilities.showTriggers = this.checked; fullRedraw();" class="rounded text-indigo-600 focus:ring-indigo-500">
                         <span class="text-sm text-slate-700">Triggers</span>
                     </label>
+                    <label class="flex items-center gap-2 cursor-pointer p-2 rounded hover:bg-slate-100 transition-colors">
+                        <input type="checkbox" ${visibilities.showTimeline ? 'checked' : ''} onchange="toggleTimeline(this.checked)" class="rounded text-indigo-600 focus:ring-indigo-500">
+                        <span class="text-sm text-slate-700">Tijdlijn</span>
+                    </label>
                 </div>
             </div>
 
@@ -210,23 +227,7 @@
         <main id="map" class="flex-1" style="position: absolute; left: 20rem; right: 24rem; top: 64px; bottom: 0;"></main>
 
         <aside class="w-96 bg-white border-l border-slate-200 flex flex-col overflow-y-auto relative" id="right-panel" style="z-index: 10; position: absolute; right: 0; top: 64px; bottom: 0;">
-            <div class="p-5 border-b border-slate-100">
-                <div class="flex justify-between items-end mb-3">
-                    <h3 class="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Tijdlijn</h3>
-                    <span id="simTimeDisplay" class="text-sm font-mono font-bold text-indigo-600 bg-indigo-50 px-2 py-1 rounded">00:00 / 00:00</span>
-                </div>
-                <div id="timelineTrack" class="timeline-track h-14">
-                    <div id="timelineProgress" class="timeline-progress"></div>
-                    <div id="timelineBlocks" class="absolute inset-0 pointer-events-none"></div>
-                    <div id="timelineThumb" class="timeline-thumb" style="left: 0%"></div>
-                </div>
-                <div class="flex justify-between text-[10px] text-slate-500 mt-1 font-mono">
-                    <span>00:00</span>
-                    <span id="timelineEnd">00:00</span>
-                </div>
-                <p class="text-[11px] text-slate-500 mt-2 bg-slate-50 p-2 rounded border border-slate-200">Sleep de paarse blokken of de witte marker om door de tijd te spoelen.</p>
-            </div>
-
+            <button class="panel-toggle left-0 -translate-x-full rounded-l-lg" onclick="togglePanel('right')" title="Rechtermenu inklappen">›</button>
             <div class="p-5 flex-1">
                 <h3 class="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-4">Eigenschappen geselecteerde acteur</h3>
                 <div id="actorEditor">
@@ -235,6 +236,23 @@
             </div>
         </aside>
     </div>
+
+    <section id="bottom-timeline" class="fixed left-0 right-0 bottom-0 h-48 bg-white border-t border-slate-200 shadow-[0_-4px_12px_rgba(15,23,42,0.12)] z-[30] p-5">
+        <div class="flex justify-between items-end mb-3">
+            <h3 class="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Tijdlijn</h3>
+            <span id="simTimeDisplay" class="text-sm font-mono font-bold text-indigo-600 bg-indigo-50 px-2 py-1 rounded">00:00 / 00:00</span>
+        </div>
+        <div id="timelineTrack" class="timeline-track h-14">
+            <div id="timelineProgress" class="timeline-progress"></div>
+            <div id="timelineBlocks" class="absolute inset-0 pointer-events-none"></div>
+            <div id="timelineThumb" class="timeline-thumb" style="left: 0%"></div>
+        </div>
+        <div class="flex justify-between text-[10px] text-slate-500 mt-1 font-mono">
+            <span>00:00</span>
+            <span id="timelineEnd">00:00</span>
+        </div>
+        <p class="text-[11px] text-slate-500 mt-2 bg-slate-50 p-2 rounded border border-slate-200">Sleep de paarse blokken of de witte marker om door de tijd te spoelen.</p>
+    </section>
 
 <script>
     // Wacht tot de DOM volledig geladen is voordat we de kaart initialiseren
@@ -364,8 +382,31 @@
     let visibilities = {
         showBootRoutePoints: true,
         showTriggers: true,
-        showActorRoutePoints: true
+        showActorRoutePoints: true,
+        showTimeline: true
     };
+
+    function updateMapLayout() {
+        const leftCollapsed = document.getElementById('left-panel').classList.contains('panel-collapsed');
+        const rightCollapsed = document.getElementById('right-panel').classList.contains('panel-collapsed');
+        const timelineVisible = visibilities.showTimeline;
+        const mapElement = document.getElementById('map');
+        mapElement.style.left = leftCollapsed ? '0' : '20rem';
+        mapElement.style.right = rightCollapsed ? '0' : '24rem';
+        mapElement.style.bottom = timelineVisible ? '190px' : '0';
+        setTimeout(() => map.invalidateSize(), 220);
+    }
+
+    function togglePanel(panel) {
+        document.getElementById(`${panel}-panel`).classList.toggle('panel-collapsed');
+        updateMapLayout();
+    }
+
+    function toggleTimeline(visible) {
+        visibilities.showTimeline = visible;
+        document.getElementById('bottom-timeline').classList.toggle('timeline-hidden', !visible);
+        updateMapLayout();
+    }
 
     const PROJECTS_KEY = 'amsterdam_planner_projects_v3'; // Versie verhoogd voor schone start
     const CURRENT_PROJECT_KEY = 'amsterdam_planner_current_v3';
@@ -955,8 +996,11 @@
                 cb.checked = visibilities.showActorRoutePoints;
             } else if (cb.getAttribute('onchange')?.includes('visibilities.showTriggers')) {
                 cb.checked = visibilities.showTriggers;
+            } else if (cb.getAttribute('onchange')?.includes('toggleTimeline')) {
+                cb.checked = visibilities.showTimeline;
             }
         });
+        updateMapLayout();
     }
 
     function updateTimeline() {
@@ -2069,7 +2113,9 @@
         updateActorSpeedForType,
         updateActorSegmentSpeedForType,
         disableTriggerPlacement,
-        enableTriggerPlacement
+        enableTriggerPlacement,
+        togglePanel,
+        toggleTimeline
     });
     }); // Sluit de DOMContentLoaded listener
 </script>
