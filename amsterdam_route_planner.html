@@ -152,7 +152,6 @@
                 </div>
                 <div id="projectList" class="space-y-1.5 max-h-48 overflow-y-auto"></div>
                 <div class="grid grid-cols-2 gap-2 mt-3">
-                    <button onclick="saveCurrentProjectFile()" class="w-full py-2 text-xs font-medium border border-indigo-200 text-indigo-700 rounded-lg hover:bg-indigo-50">Opslaan</button>
                     <button onclick="openProjectNameDialog({ type: 'export-as' }, getCurrentProjectName())" class="w-full py-2 text-xs font-medium border border-indigo-200 text-indigo-700 rounded-lg hover:bg-indigo-50">Opslaan als</button>
                     <button onclick="document.getElementById('projectImportInput').click()" class="w-full py-2 text-xs font-medium border border-slate-300 text-slate-700 rounded-lg hover:bg-slate-50">Project laden</button>
                 </div>
@@ -568,10 +567,6 @@
         return project?.name || 'route-project';
     }
 
-    function saveCurrentProjectFile() {
-        downloadProjectFile(getCurrentProjectName());
-    }
-
     function downloadProjectFile(name) {
         const safeName = String(name || 'route-project').trim() || 'route-project';
         const exportData = {
@@ -604,19 +599,27 @@
             try {
                 const normalized = normalizeProjectFile(JSON.parse(reader.result));
                 const importedData = normalized.data;
-                saveCurrentProject();
-                const importedProject = {
-                    id: crypto.randomUUID(),
-                    name: normalized.name.trim() || 'Geïmporteerd project',
-                    createdAt: Date.now(),
-                    updatedAt: Date.now(),
-                    data: importedData
-                };
-                const projects = loadProjects();
-                projects.push(importedProject);
-                saveProjects(projects);
-                loadProject(importedProject.id);
-                showNotice(`Project "${importedProject.name}" geladen (versie ${normalized.version}; ${importedData.boot.length} bootpunten, ${importedData.actors.length} acteurs, ${importedData.songs.length} songs).`);
+                state.boot = importedData.boot.map(point => L.latLng(point[0], point[1]));
+                state.actors = importedData.actors.map(actor => ({
+                    ...actor,
+                    points: actor.points.map(point => L.latLng(point[0], point[1])),
+                    segments: actor.segments.map(segment => ({ ...segment }))
+                }));
+                state.songs = importedData.songs.map(song => ({ ...song }));
+                state.uploadedMusic = importedData.uploadedMusic.map(file => ({ ...file }));
+                state.selectedActorId = null;
+                state.simTime = 0;
+                state.isPlaying = false;
+                state.undoStack = [];
+                state.redoStack = [];
+                document.getElementById('boatSpeed').value = importedData.boatSpeed;
+                fullRedraw();
+                updateUI(false);
+                updateSimulationMarkers();
+                updateTimeline();
+                autoSave();
+                setTimeout(() => map.invalidateSize(), 50);
+                showNotice(`Bestand "${file.name}" geladen (versie ${normalized.version}; ${importedData.boot.length} bootpunten, ${importedData.actors.length} acteurs, ${importedData.songs.length} songs).`);
             } catch (error) {
                 console.error('Error importing project:', error);
                 showNotice('Dit is geen geldig Route Planner-projectbestand.', 'error');
@@ -1417,13 +1420,11 @@
             map.getContainer().style.cursor = 'crosshair';
             updateDrawButtonStyles();
         }
-        updateUI(true);
     }
 
     function selectActorAndToggleDraw(actorId) {
         selectActor(actorId);
         toggleDraw('actor');
-        updateUI(true);
     }
 
     function selectActor(actorId) {
@@ -2434,7 +2435,6 @@
         loadProject,
         getCurrentProjectName,
         openProjectNameDialog,
-        saveCurrentProjectFile,
         importProject,
         renameProject,
         deleteProject,
