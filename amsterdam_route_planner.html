@@ -1381,11 +1381,13 @@
             </div>
         `).join('');
         
-        // Render uploaded files list
+        // Render uploaded files list - gesorteerd op naam (alfabetisch/numeriek)
         let uploadedContainer = document.getElementById('uploadedFilesList');
         if (state.uploadedMusic && state.uploadedMusic.length > 0) {
+            // Sorteer op naam met localeCompare voor natuurlijke sortering (1, 2, 10 ipv 1, 10, 2)
+            let sortedMusic = [...state.uploadedMusic].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
             uploadedContainer.innerHTML = `<h4 class="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-2">Geüploade Bestanden (sleep naar route)</h4>` + 
-                state.uploadedMusic.map(f => `
+                sortedMusic.map(f => `
                     <div draggable="true" ondragstart="handleSongDragStart(event, '${f.id}')" 
                          class="flex items-center justify-between bg-slate-50 p-2.5 rounded-lg border border-slate-200 hover:border-purple-300 hover:bg-purple-50 cursor-grab active:cursor-grabbing transition-colors">
                         <div class="flex items-center gap-2">
@@ -1686,7 +1688,7 @@
     }
 
     function updateActorSpeedForType(actor, type) {
-        let speeds = { 'walk': 5, 'run': 12, 'bike': 15, 'car': 30 };
+        let speeds = { 'walk': 5, 'run': 12, 'bike': 10, 'car': 30 };
         actor.defaultSpeed = speeds[type] || 5;
         actor.defaultType = type;
         // Update ook alle segmenten naar het nieuwe type en snelheid
@@ -1697,7 +1699,7 @@
     }
 
     function updateActorSegmentSpeedForType(actor, segmentIndex, type) {
-        let speeds = { 'walk': 5, 'run': 12, 'bike': 15, 'car': 30 };
+        let speeds = { 'walk': 5, 'run': 12, 'bike': 10, 'car': 30 };
         if (actor.segments[segmentIndex]) {
             actor.segments[segmentIndex].type = type;
             actor.segments[segmentIndex].speed = speeds[type] || 5;
@@ -1749,7 +1751,7 @@
                         </div>
                         <div>
                             <label class="text-[10px] text-slate-500 block mb-1">Type</label>
-                            <select onchange="saveState();let a=state.actors.find(x=>x.id==='${actor.id}');a.segments[${i-1}].type=this.value;updateActorSegmentSpeedForType(a, i-1, this.value);fullRedraw();autoSave();"
+                            <select onchange="saveState();let a=state.actors.find(x=>x.id==='${actor.id}');a.segments[${i-1}].type=this.value;updateActorSegmentSpeedForType(a, i-1, this.value);renderActorEditor();autoSave();"
                                 class="w-full border border-slate-300 rounded px-2 py-1.5 text-sm focus:ring-1 focus:ring-indigo-500 outline-none bg-white input-modern">
                                 <option value="walk" ${seg.type === 'walk' ? 'selected' : ''}>Lopen</option>
                                 <option value="run" ${seg.type === 'run' ? 'selected' : ''}>Rennen</option>
