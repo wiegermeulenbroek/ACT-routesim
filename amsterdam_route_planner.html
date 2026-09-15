@@ -317,7 +317,8 @@
         state.undoStack.push(JSON.stringify({
             boot: state.boot.map(p => [p.lat, p.lng]),
             actors: state.actors.map(a => ({ ...a, points: a.points.map(p => [p.lat, p.lng]) })),
-            songs: state.songs
+            songs: state.songs,
+            uploadedMusic: state.uploadedMusic
         }));
         if (state.undoStack.length > 50) state.undoStack.shift();
         state.redoStack = [];
@@ -328,13 +329,16 @@
         state.redoStack.push(JSON.stringify({
             boot: state.boot.map(p => [p.lat, p.lng]),
             actors: state.actors.map(a => ({ ...a, points: a.points.map(p => [p.lat, p.lng]) })),
-            songs: state.songs
+            songs: state.songs,
+            uploadedMusic: state.uploadedMusic
         }));
         let prev = JSON.parse(state.undoStack.pop());
         state.boot = prev.boot.map(p => L.latLng(p[0], p[1]));
         state.actors = prev.actors.map(a => ({ ...a, points: a.points.map(p => L.latLng(p[0], p[1])) }));
         state.songs = prev.songs;
+        state.uploadedMusic = prev.uploadedMusic || [];
         fullRedraw();
+        renderSongList();
         autoSave();
     }
 
@@ -343,13 +347,16 @@
         state.undoStack.push(JSON.stringify({
             boot: state.boot.map(p => [p.lat, p.lng]),
             actors: state.actors.map(a => ({ ...a, points: a.points.map(p => [p.lat, p.lng]) })),
-            songs: state.songs
+            songs: state.songs,
+            uploadedMusic: state.uploadedMusic
         }));
         let next = JSON.parse(state.redoStack.pop());
         state.boot = next.boot.map(p => L.latLng(p[0], p[1]));
         state.actors = next.actors.map(a => ({ ...a, points: a.points.map(p => L.latLng(p[0], p[1])) }));
         state.songs = next.songs;
+        state.uploadedMusic = next.uploadedMusic || [];
         fullRedraw();
+        renderSongList();
         autoSave();
     }
 
@@ -1227,13 +1234,22 @@
         if (!state.drawing) return;
         saveState();
         if (state.drawType === 'boot') {
-            state.boot.push(e.latlng);
+            insertPointIntoRoute(state.boot, e.latlng);
             fullRedraw();
         } else if (state.drawType === 'actor' && state.selectedActorId) {
             let actor = state.actors.find(a => a.id === state.selectedActorId);
-            actor.points.push(e.latlng);
-            if (actor.points.length > 1) {
-                actor.segments.push({ speed: actor.defaultSpeed || 5, type: actor.defaultType || 'walk', waitTime: 0, syncToBoat: false, boatTriggerDist: 0 });
+            const previousSegment = actor.segments[Math.max(0, actor.segments.length - 1)] || {
+                speed: actor.defaultSpeed || 5,
+                type: actor.defaultType || 'walk',
+                waitTime: 0,
+                syncToBoat: false,
+                boatTriggerDist: 0
+            };
+            const oldPointCount = actor.points.length;
+            insertPointIntoRoute(actor.points, e.latlng);
+            if (actor.points.length === oldPointCount + 1) {
+                const insertedIndex = actor.points.indexOf(e.latlng);
+                actor.segments.splice(insertedIndex, 0, { ...previousSegment });
             }
             fullRedraw();
         }
@@ -1339,6 +1355,7 @@
     function handleMusicUpload(event) {
         const files = event.target.files;
         if (!files || files.length === 0) return;
+        saveState();
         
         let loadedCount = 0;
         const totalFiles = files.length;
@@ -1912,8 +1929,18 @@
     document.getElementById('redoBtn').addEventListener('click', redo);
 
     document.addEventListener('keydown', (e) => {
-        if (e.ctrlKey && e.key === 'z') { e.preventDefault(); undo(); }
-        if (e.ctrlKey && e.key === 'y') { e.preventDefault(); redo(); }
+        const isEditable = ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)
+            || document.activeElement.isContentEditable;
+        const modifier = e.ctrlKey || e.metaKey;
+        if (!isEditable && modifier && e.key.toLowerCase() === 'z') {
+            e.preventDefault();
+            if (e.shiftKey) redo();
+            else undo();
+        }
+        if (!isEditable && modifier && e.key.toLowerCase() === 'y') {
+            e.preventDefault();
+            redo();
+        }
         
         // Spatie voor play/pause
         if (e.code === 'Space' && !['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) {
@@ -1939,17 +1966,30 @@
         updateTimeline();
     }
 
-    // Capture shift-clicks before route markers and music segments can consume them.
+    function mapEventToLatLng(event) {
+        const rect = map.getContainer().getBoundingClientRect();
+        return map.containerPointToLatLng([
+            event.clientX - rect.left,
+            event.clientY - rect.top
+        ]);
+    }
+
+    // Capture shift-clicks before Leaflet starts dragging or dispatches them to overlays.
     // The nearest point on the route is used, so the clickable area is the whole map.
+    map.getContainer().addEventListener('mousedown', (event) => {
+        if (!event.shiftKey || state.boot.length < 2) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+    }, true);
     map.getContainer().addEventListener('click', (event) => {
         if (!event.shiftKey || state.boot.length < 2) return;
-        event.__boatSeekHandled = true;
-        seekBoatToNearestRoutePoint(map.mouseEventToLatLng(event));
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        seekBoatToNearestRoutePoint(mapEventToLatLng(event));
     }, true);
 
     // Shift+Klik op map om boot direct naar de dichtstbijzijnde routepositie te springen.
     map.on('click', (e) => {
-        if (e.originalEvent && e.originalEvent.__boatSeekHandled) return;
         // Controleer of shift ingedrukt is en er een bootroute bestaat
         if (e.originalEvent && e.originalEvent.shiftKey && state.boot.length >= 2) {
             seekBoatToNearestRoutePoint(e.latlng);
