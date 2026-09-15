@@ -154,8 +154,14 @@
             </div>
 
             <div class="p-4 border-b border-slate-100">
-                <h3 class="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-3">Muziek toevoegen</h3>
-                <div class="space-y-2">
+                <div class="flex items-center justify-between mb-3">
+                    <h3 class="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Muziek toevoegen</h3>
+                    <button onclick="toggleMusicList()" class="text-xs text-slate-600 hover:text-slate-800 flex items-center gap-1 px-2 py-1 rounded hover:bg-slate-100 transition-colors">
+                        <svg id="musicListCollapseIcon" class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
+                        <span id="musicListToggleText">Inklappen</span>
+                    </button>
+                </div>
+                <div id="musicInputSection" class="space-y-2">
                     <input id="songName" type="text" placeholder="Nummer naam" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 outline-none input-modern">
                     <div class="flex gap-2">
                         <input id="songDur" type="text" placeholder="Duur (bijv. 3:48)" class="flex-1 border border-slate-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 outline-none input-modern">
@@ -262,8 +268,32 @@
         currentProjectId: null,
         undoStack: [],
         redoStack: [],
-        isMuted: false
+        isMuted: false,
+        musicListCollapsed: false
     };
+
+    function toggleMusicList() {
+        state.musicListCollapsed = !state.musicListCollapsed;
+        const section = document.getElementById('musicInputSection');
+        const lists = document.getElementById('uploadedFilesList');
+        const songList = document.getElementById('songList');
+        const icon = document.getElementById('musicListCollapseIcon');
+        const toggleText = document.getElementById('musicListToggleText');
+        
+        if (state.musicListCollapsed) {
+            section.style.display = 'none';
+            lists.style.display = 'none';
+            songList.style.display = 'none';
+            icon.style.transform = 'rotate(-90deg)';
+            toggleText.textContent = 'Uitklappen';
+        } else {
+            section.style.display = '';
+            lists.style.display = '';
+            songList.style.display = '';
+            icon.style.transform = '';
+            toggleText.textContent = 'Inklappen';
+        }
+    }
 
     function saveState() {
         state.undoStack.push(JSON.stringify({
@@ -1240,7 +1270,8 @@
             return;
         }
         saveState();
-        let colors = ['#8b5cf6', '#ec4899', '#f59e0b', '#10b981', '#3b82f6'];
+        // Gebruik uitgebreid kleurenpalet voor nieuwe nummers
+        let colors = ['#8b5cf6', '#ec4899', '#f59e0b', '#10b981', '#3b82f6', '#ef4444', '#14b8a6'];
         let color = colors[state.songs.length % colors.length];
         
         // Bereken positie op basis van huidige bootpositie of begin route
@@ -1290,7 +1321,8 @@
                 const audio = new Audio(audioUrl);
                 audio.addEventListener('loadedmetadata', () => {
                     const duration = Math.round(audio.duration);
-                    const colors = ['#8b5cf6', '#ec4899', '#f59e0b', '#10b981', '#3b82f6'];
+                    // Gebruik uitgebreid kleurenpalet voor uploads
+                    const colors = ['#8b5cf6', '#ec4899', '#f59e0b', '#10b981', '#3b82f6', '#ef4444', '#14b8a6'];
                     const color = colors[state.uploadedMusic.length % colors.length];
                     state.uploadedMusic.push({ 
                         id: crypto.randomUUID(), 
@@ -1337,7 +1369,7 @@
         container.innerHTML = state.songs.map(s => `
             <div class="flex items-center justify-between bg-slate-50 p-2.5 rounded-lg border border-slate-200 hover:border-slate-300 transition-colors">
                 <div class="flex items-center gap-2">
-                    <div class="w-4 h-4 rounded-full shadow-sm" style="background:${s.color}"></div>
+                    <input type="color" value="${s.color}" onchange="saveState();let song=state.songs.find(x=>x.id==='${s.id}');song.color=this.value;fullRedraw();autoSave();" class="w-6 h-8 rounded cursor-pointer border-0 p-0" title="Kies kleur">
                     <div>
                         <div class="text-sm font-semibold text-slate-800">${s.name}</div>
                         <div class="text-[10px] text-slate-500">${formatTime(s.duration)} · Start: ${formatTime(s.startTime)}</div>
@@ -1357,7 +1389,7 @@
                     <div draggable="true" ondragstart="handleSongDragStart(event, '${f.id}')" 
                          class="flex items-center justify-between bg-slate-50 p-2.5 rounded-lg border border-slate-200 hover:border-purple-300 hover:bg-purple-50 cursor-grab active:cursor-grabbing transition-colors">
                         <div class="flex items-center gap-2">
-                            <svg class="w-4 h-4 text-purple-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19V6l12-3v13M9 19c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zm12-3c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zM9 10l12-3"/></svg>
+                            <input type="color" value="${f.color}" onchange="saveState();let file=state.uploadedMusic.find(x=>x.id==='${f.id}');file.color=this.value;fullRedraw();autoSave();" class="w-6 h-8 rounded cursor-pointer border-0 p-0" title="Kies kleur">
                             <div>
                                 <div class="text-sm font-semibold text-slate-800 truncate max-w-[150px]">${f.name}</div>
                                 <div class="text-[10px] text-slate-500">${formatTime(f.duration)}</div>
@@ -1641,7 +1673,7 @@
                  class="p-3 rounded-lg border cursor-pointer transition-all ${state.selectedActorId === a.id ? 'bg-gradient-to-br from-indigo-50 to-purple-50 border-indigo-400 ring-2 ring-indigo-300' : 'bg-white border-slate-200 hover:border-slate-300 hover:shadow-sm'}">
                 <div class="flex items-center justify-between">
                     <div class="flex items-center gap-2">
-                        <div class="w-4 h-4 rounded-full shadow-sm" style="background:${a.color}"></div>
+                        <input type="color" value="${a.color}" onchange="saveState();let actor=state.actors.find(x=>x.id==='${a.id}');actor.color=this.value;renderActorList();fullRedraw();autoSave();" class="w-6 h-8 rounded cursor-pointer border-0 p-0" title="Kies kleur">
                         <span class="text-sm font-semibold text-slate-800">${a.name}</span>
                     </div>
                     <button onclick="event.stopPropagation();saveState();state.actors=state.actors.filter(x=>x.id!=='${a.id}');if(state.selectedActorId==='${a.id}')state.selectedActorId=null;fullRedraw();autoSave()" class="text-slate-400 hover:text-red-500 p-1 rounded hover:bg-red-50 transition-colors">
