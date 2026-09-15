@@ -72,14 +72,16 @@
         #right-panel { transition: transform 0.2s ease, width 0.2s ease; }
         #left-panel.panel-collapsed { transform: translateX(-100%); }
         #right-panel.panel-collapsed { transform: translateX(100%); }
-        #left-panel.panel-collapsed .panel-toggle { left: 320px; right: auto; transform: none; }
-        #right-panel.panel-collapsed .panel-toggle { left: -28px; right: auto; transform: none; }
+        .panel-toggle { position: fixed; top: 82px; transform: none !important; }
+        #left-toggle { left: 320px; }
+        #right-toggle { right: 384px; }
         #map { transition: left 0.2s ease, right 0.2s ease, bottom 0.2s ease; }
         #bottom-timeline { transition: transform 0.2s ease; }
         #bottom-timeline.timeline-hidden { transform: translateY(100%); }
         #bottom-timeline.timeline-hidden { pointer-events: none; }
-        #bottom-timeline { height: 112px; padding: 12px 20px; box-shadow: 0 -2px 8px rgba(15,23,42,0.08); }
-        #bottom-timeline .timeline-track { height: 32px; }
+        #bottom-timeline { height: 58px; padding: 6px 16px; box-shadow: 0 -1px 4px rgba(15,23,42,0.06); }
+        #bottom-timeline .timeline-track { height: 16px; }
+        #bottom-timeline > p, #bottom-timeline > .flex.justify-between.text-\[10px\] { display: none; }
     </style>
 </head>
 <body class="bg-slate-50 text-slate-800 h-screen flex flex-col overflow-hidden">
@@ -129,8 +131,8 @@
     </header>
 
     <div class="flex flex-1 overflow-hidden h-full" style="margin-top: 64px;">
+        <button id="left-toggle" class="panel-toggle rounded-r-lg" onclick="togglePanel('left')" title="Linkermenu inklappen">‹</button>
         <aside id="left-panel" class="w-80 bg-white border-r border-slate-200 flex flex-col overflow-y-auto relative" style="z-index: 10;">
-            <button class="panel-toggle right-0 translate-x-full rounded-r-lg" onclick="togglePanel('left')" title="Linkermenu inklappen">‹</button>
             <div class="p-4 border-b border-slate-200 bg-gradient-to-br from-slate-50 to-slate-100">
                 <div class="flex items-center justify-between mb-3">
                     <h3 class="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Projecten</h3>
@@ -199,19 +201,19 @@
                 <h3 class="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-3">Zichtbaarheid</h3>
                 <div class="space-y-2">
                     <label class="flex items-center gap-2 cursor-pointer p-2 rounded hover:bg-slate-100 transition-colors">
-                        <input type="checkbox" ${visibilities.showBootRoutePoints ? 'checked' : ''} onchange="visibilities.showBootRoutePoints = this.checked; fullRedraw();" class="rounded text-indigo-600 focus:ring-indigo-500">
+                        <input type="checkbox" onchange="visibilities.showBootRoutePoints = this.checked; fullRedraw();" class="rounded text-indigo-600 focus:ring-indigo-500">
                         <span class="text-sm text-slate-700">Bootroute punten met nummers</span>
                     </label>
                     <label class="flex items-center gap-2 cursor-pointer p-2 rounded hover:bg-slate-100 transition-colors">
-                        <input type="checkbox" ${visibilities.showActorRoutePoints ? 'checked' : ''} onchange="visibilities.showActorRoutePoints = this.checked; fullRedraw();" class="rounded text-indigo-600 focus:ring-indigo-500">
+                        <input type="checkbox" onchange="visibilities.showActorRoutePoints = this.checked; fullRedraw();" class="rounded text-indigo-600 focus:ring-indigo-500">
                         <span class="text-sm text-slate-700">Acteur route punten</span>
                     </label>
                     <label class="flex items-center gap-2 cursor-pointer p-2 rounded hover:bg-slate-100 transition-colors">
-                        <input type="checkbox" ${visibilities.showTriggers ? 'checked' : ''} onchange="visibilities.showTriggers = this.checked; fullRedraw();" class="rounded text-indigo-600 focus:ring-indigo-500">
+                        <input type="checkbox" onchange="visibilities.showTriggers = this.checked; fullRedraw();" class="rounded text-indigo-600 focus:ring-indigo-500">
                         <span class="text-sm text-slate-700">Triggers</span>
                     </label>
                     <label class="flex items-center gap-2 cursor-pointer p-2 rounded hover:bg-slate-100 transition-colors">
-                        <input type="checkbox" ${visibilities.showTimeline ? 'checked' : ''} onchange="toggleTimeline(this.checked)" class="rounded text-indigo-600 focus:ring-indigo-500">
+                        <input type="checkbox" onchange="toggleTimeline(this.checked)" class="rounded text-indigo-600 focus:ring-indigo-500">
                         <span class="text-sm text-slate-700">Tijdlijn</span>
                     </label>
                 </div>
@@ -229,7 +231,6 @@
         <main id="map" class="flex-1" style="position: absolute; left: 20rem; right: 24rem; top: 64px; bottom: 0;"></main>
 
         <aside class="w-96 bg-white border-l border-slate-200 flex flex-col overflow-y-auto relative" id="right-panel" style="z-index: 10; position: absolute; right: 0; top: 64px; bottom: 0;">
-            <button class="panel-toggle left-0 -translate-x-full rounded-l-lg" onclick="togglePanel('right')" title="Rechtermenu inklappen">›</button>
             <div class="p-5 flex-1">
                 <h3 class="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-4">Eigenschappen geselecteerde acteur</h3>
                 <div id="actorEditor">
@@ -237,6 +238,7 @@
                 </div>
             </div>
         </aside>
+        <button id="right-toggle" class="panel-toggle rounded-l-lg" onclick="togglePanel('right')" title="Rechtermenu inklappen">›</button>
     </div>
 
     <section id="bottom-timeline" class="fixed left-0 right-0 bottom-0 bg-white border-t border-slate-200 z-[30]">
@@ -395,7 +397,11 @@
         const mapElement = document.getElementById('map');
         mapElement.style.left = leftCollapsed ? '0' : '20rem';
         mapElement.style.right = rightCollapsed ? '0' : '24rem';
-        mapElement.style.bottom = timelineVisible ? '112px' : '0';
+        mapElement.style.bottom = timelineVisible ? '58px' : '0';
+        document.getElementById('left-toggle').style.left = leftCollapsed ? '0' : '320px';
+        document.getElementById('right-toggle').style.right = rightCollapsed ? '0' : '384px';
+        document.getElementById('left-toggle').textContent = leftCollapsed ? '›' : '‹';
+        document.getElementById('right-toggle').textContent = rightCollapsed ? '‹' : '›';
         mapElement.style.height = 'auto';
         setTimeout(() => map.invalidateSize(), 220);
     }
@@ -624,6 +630,27 @@
             }
         }
         route.splice(bestIdx, 0, latlng);
+    }
+
+    function isNearRoute(route, latlng, tolerancePx = 18) {
+        if (route.length < 2) return false;
+        const clickPoint = map.latLngToContainerPoint(latlng);
+        for (let i = 1; i < route.length; i++) {
+            const start = map.latLngToContainerPoint(route[i - 1]);
+            const end = map.latLngToContainerPoint(route[i]);
+            const dx = end.x - start.x;
+            const dy = end.y - start.y;
+            const lengthSquared = dx * dx + dy * dy;
+            const ratio = lengthSquared === 0
+                ? 0
+                : Math.max(0, Math.min(1, ((clickPoint.x - start.x) * dx + (clickPoint.y - start.y) * dy) / lengthSquared));
+            const distance = Math.hypot(
+                clickPoint.x - (start.x + ratio * dx),
+                clickPoint.y - (start.y + ratio * dy)
+            );
+            if (distance <= tolerancePx) return true;
+        }
+        return false;
     }
 
     function getActorSchedule(actor) {
@@ -1281,7 +1308,8 @@
         if (!state.drawing) return;
         saveState();
         if (state.drawType === 'boot') {
-            insertPointIntoRoute(state.boot, e.latlng);
+            if (isNearRoute(state.boot, e.latlng)) insertPointIntoRoute(state.boot, e.latlng);
+            else state.boot.push(e.latlng);
             fullRedraw();
         } else if (state.drawType === 'actor' && state.selectedActorId) {
             let actor = state.actors.find(a => a.id === state.selectedActorId);
@@ -1293,8 +1321,9 @@
                 boatTriggerDist: 0
             };
             const oldPointCount = actor.points.length;
-            insertPointIntoRoute(actor.points, e.latlng);
-            if (actor.points.length === oldPointCount + 1) {
+            if (isNearRoute(actor.points, e.latlng)) insertPointIntoRoute(actor.points, e.latlng);
+            else actor.points.push(e.latlng);
+            if (actor.points.length === oldPointCount + 1 && actor.points.length > 1) {
                 const insertedIndex = actor.points.indexOf(e.latlng);
                 actor.segments.splice(insertedIndex, 0, { ...previousSegment });
             }
@@ -2122,6 +2151,7 @@
         togglePanel,
         toggleTimeline
     });
+    updateUI(false);
     }); // Sluit de DOMContentLoaded listener
 </script>
 </body>
