@@ -729,8 +729,17 @@
             let totalTime = boatTime();
             if (totalTime > 0) {
                 state.songs.forEach(song => {
-                    let startDist = (song.startTime / totalTime) * totalDist;
-                    let endDist = ((song.startTime + song.duration) / totalTime) * totalDist;
+                    // Gebruik startDist/endDist als die bestaat (drag & drop), anders bereken vanuit startTime
+                    let startDist, endDist;
+                    if (song.startDist !== undefined && song.endDist !== undefined) {
+                        // Distance-based positioning (van drag & drop)
+                        startDist = song.startDist;
+                        endDist = song.endDist;
+                    } else {
+                        // Time-based positioning (oude methode)
+                        startDist = (song.startTime / totalTime) * totalDist;
+                        endDist = ((song.startTime + song.duration) / totalTime) * totalDist;
+                    }
                     let pts = [];
                     let steps = 50;
                     for (let i = 0; i <= steps; i++) {
@@ -739,7 +748,7 @@
                     }
                     if (pts.length > 1) {
                         let segmentLine = L.polyline(pts, {
-                            color: song.color, weight: 14, opacity: 0.45, lineCap: 'round', className: 'song-segment'
+                            color: song.color || '#8b5cf6', weight: 14, opacity: 0.45, lineCap: 'round', className: 'song-segment'
                         }).addTo(musicLayer);
 
                         // Voeg label toe aan het midden van het nummer op de route
@@ -748,7 +757,7 @@
                         let label = L.marker(midPoint, {
                             icon: L.divIcon({
                                 className: 'song-segment-label',
-                                html: `<div style="background: ${song.color}; color: white; padding: 3px 8px; border-radius: 10px; font-size: 11px; font-weight: bold; box-shadow: 0 2px 4px rgba(0,0,0,0.3); white-space: nowrap;">${song.name}</div>`,
+                                html: `<div style="background: ${song.color || '#8b5cf6'}; color: white; padding: 3px 8px; border-radius: 10px; font-size: 11px; font-weight: bold; box-shadow: 0 2px 4px rgba(0,0,0,0.3); white-space: nowrap;">${song.name}</div>`,
                                 iconSize: [80, 24],
                                 iconAnchor: [40, 12]
                             }),
@@ -1197,7 +1206,34 @@
         saveState();
         let colors = ['#8b5cf6', '#ec4899', '#f59e0b', '#10b981', '#3b82f6'];
         let color = colors[state.songs.length % colors.length];
-        state.songs.push({ id: crypto.randomUUID(), name, duration: dur, startTime: 0, color });
+        
+        // Bereken positie op basis van huidige bootpositie of begin route
+        let startDist = 0, endDist = 0;
+        if (state.boot.length > 1) {
+            const totalDist = routeDist(state.boot);
+            const boatSpeed = parseFloat(document.getElementById('boatSpeed').value) || 6;
+            const songDurationMeters = (dur * boatSpeed * 1000) / 3600;
+            
+            // Plaats op einde van bestaande nummers, of op huidige bootpositie
+            const lastSong = state.songs.filter(s => s.startDist !== undefined).slice(-1)[0];
+            if (lastSong) {
+                startDist = lastSong.endDist;
+            } else {
+                // Gebruik huidige bootpositie als die bestaat
+                const totalTime = boatTime();
+                startDist = totalTime > 0 ? (state.simTime / totalTime) * totalDist : 0;
+            }
+            endDist = Math.min(startDist + songDurationMeters, totalDist);
+            if (endDist - startDist < songDurationMeters) {
+                startDist = Math.max(0, endDist - songDurationMeters);
+            }
+            
+            state.songs.push({ id: crypto.randomUUID(), name, duration: dur, startTime: 0, color, startDist, endDist });
+        } else {
+            // Geen route, gebruik time-based
+            state.songs.push({ id: crypto.randomUUID(), name, duration: dur, startTime: 0, color });
+        }
+        
         document.getElementById('songName').value = '';
         document.getElementById('songDur').value = '';
         fullRedraw();
@@ -1242,22 +1278,55 @@
     }
 
     function playUploadedMusic() {
-        if (state.uploadedMusic.length === 0) return;
+        if (state.uploadedMusic.length === 0 || state.songs.length === 0) return;
         
-        // Stop any currently playing audio
-        const existingAudio = document.querySelectorAll('.uploaded-audio');
-        existingAudio.forEach(a => {
-            a.pause();
-            a.remove();
-        });
+        // Stop any currently playing audio first
+        stopAllAudio();
         
-        // Find which song should be playing based on current simTime
-        for (let song of state.uploadedMusic) {
-            if (state.simTime >= song.startTime && state.simTime < song.startTime + song.duration) {
-                const audio = new Audio(song.url);
+        // Calculate total route distance and current boat position
+        const totalDist = routeDist(state.boot);
+        const boatSpeed = parseFloat(document.getElementById('boatSpeed').value) || 6;
+        const totalTime = totalDist / (boatSpeed * 1000 / 3600);
+        
+        if (totalTime <= 0) return;
+        
+        // Calculate current boat distance along route
+        const currentBoatDist = (state.simTime / totalTime) * totalDist;
+        
+        // Find which song segment should be playing based on boat position
+        for (let song of state.songs) {
+            // Check if this song has distance-based positioning (from drag & drop)
+            if (song.startDist !== undefined && song.endDist !== undefined) {
+                // Check if boat is within this song's segment
+                if (currentBoatDist >= song.startDist && currentBoatDist < song.endDist) {
+                    // Find the original file to get the audio URL
+                    const file = song.fileId ? state.uploadedMusic.find(f => f.id === song.fileId) : null;
+                    const audioUrl = file ? file.dataUrl : (song.dataUrl || song.url);
+                    
+                    if (audioUrl) {
+                        const audio = new Audio(audioUrl);
+                        audio.classList.add('uploaded-audio');
+                        
+                        // Calculate where we are within the song (in seconds)
+                        const segmentLength = song.endDist - song.startDist;
+                        const progressInSegment = currentBoatDist - song.startDist;
+                        const progressRatio = progressInSegment / segmentLength;
+                        const currentTime = progressRatio * song.duration;
+                        
+                        audio.currentTime = Math.max(0, Math.min(currentTime, song.duration - 0.1));
+                        audio.preservesPitch = true;
+                        audio.mozPreservesPitch = true;
+                        audio.webkitPreservesPitch = true;
+                        audio.playbackRate = 1.0; // Don't change speed, keep natural pitch
+                        audio.play().catch(e => console.log('Audio play blocked:', e));
+                    }
+                    break;
+                }
+            } else if (state.simTime >= song.startTime && state.simTime < song.startTime + song.duration) {
+                // Fallback for old time-based songs
+                const audio = new Audio(song.url || song.dataUrl);
                 audio.classList.add('uploaded-audio');
                 audio.currentTime = state.simTime - song.startTime;
-                // Set playback rate based on simulation speed, but preserve pitch using Web Audio API
                 audio.preservesPitch = true;
                 audio.mozPreservesPitch = true;
                 audio.webkitPreservesPitch = true;
@@ -1406,7 +1475,7 @@
             
             // Bereken afstand langs bootroute waar gedropt is
             const dropDist = calculateDistanceAlongRoute(state.boot, point);
-            const totalRouteDist = getTotalRouteDistance(state.boot);
+            const totalRouteDist = routeDist(state.boot);
             const boatSpeed = parseFloat(document.getElementById('boatSpeed').value) || 6;
             const songDurationMeters = (song.duration * boatSpeed * 1000) / 3600;
             
@@ -1427,7 +1496,8 @@
                 startDist: startDist,
                 endDist: endDist,
                 dataUrl: song.dataUrl,
-                duration: song.duration
+                duration: song.duration,
+                color: song.color
             });
             
             draggedSongId = null;
