@@ -82,6 +82,8 @@
         #bottom-timeline { height: 58px; padding: 6px 16px; box-shadow: 0 -1px 4px rgba(15,23,42,0.06); }
         #bottom-timeline .timeline-track { height: 16px; }
         #bottom-timeline > p, #bottom-timeline > .flex.justify-between.text-\[10px\] { display: none; }
+        #timeline-toggle { position: fixed; right: 16px; bottom: 58px; z-index: 40; height: 24px; padding: 0 10px; border: 1px solid #cbd5e1; border-bottom: 0; border-radius: 6px 6px 0 0; background: white; color: #475569; box-shadow: 0 -1px 4px rgba(15,23,42,0.08); font-size: 11px; }
+        #timeline-toggle:hover { background: #eef2ff; color: #4338ca; }
     </style>
 </head>
 <body class="bg-slate-50 text-slate-800 h-screen flex flex-col overflow-hidden">
@@ -212,10 +214,6 @@
                         <input type="checkbox" onchange="visibilities.showTriggers = this.checked; fullRedraw();" class="rounded text-indigo-600 focus:ring-indigo-500">
                         <span class="text-sm text-slate-700">Triggers</span>
                     </label>
-                    <label class="flex items-center gap-2 cursor-pointer p-2 rounded hover:bg-slate-100 transition-colors">
-                        <input type="checkbox" onchange="toggleTimeline(this.checked)" class="rounded text-indigo-600 focus:ring-indigo-500">
-                        <span class="text-sm text-slate-700">Tijdlijn</span>
-                    </label>
                 </div>
             </div>
 
@@ -241,6 +239,7 @@
         <button id="right-toggle" class="panel-toggle rounded-l-lg" onclick="togglePanel('right')" title="Rechtermenu inklappen">›</button>
     </div>
 
+    <button id="timeline-toggle" onclick="toggleTimeline()" title="Tijdlijn inklappen">Tijdlijn inklappen</button>
     <section id="bottom-timeline" class="fixed left-0 right-0 bottom-0 bg-white border-t border-slate-200 z-[30]">
         <div class="flex justify-between items-end mb-2">
             <h3 class="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Tijdlijn</h3>
@@ -402,6 +401,10 @@
         document.getElementById('right-toggle').style.right = rightCollapsed ? '0' : '384px';
         document.getElementById('left-toggle').textContent = leftCollapsed ? '›' : '‹';
         document.getElementById('right-toggle').textContent = rightCollapsed ? '‹' : '›';
+        const timelineToggle = document.getElementById('timeline-toggle');
+        timelineToggle.style.bottom = timelineVisible ? '58px' : '0';
+        timelineToggle.textContent = timelineVisible ? 'Tijdlijn inklappen' : 'Tijdlijn uitklappen';
+        timelineToggle.title = timelineVisible ? 'Tijdlijn inklappen' : 'Tijdlijn uitklappen';
         mapElement.style.height = 'auto';
         setTimeout(() => map.invalidateSize(), 220);
     }
@@ -411,7 +414,7 @@
         updateMapLayout();
     }
 
-    function toggleTimeline(visible) {
+    function toggleTimeline(visible = !visibilities.showTimeline) {
         visibilities.showTimeline = visible;
         document.getElementById('bottom-timeline').classList.toggle('timeline-hidden', !visible);
         updateMapLayout();
@@ -1033,8 +1036,6 @@
                 cb.checked = visibilities.showActorRoutePoints;
             } else if (cb.getAttribute('onchange')?.includes('visibilities.showTriggers')) {
                 cb.checked = visibilities.showTriggers;
-            } else if (cb.getAttribute('onchange')?.includes('toggleTimeline')) {
-                cb.checked = visibilities.showTimeline;
             }
         });
         updateMapLayout();
