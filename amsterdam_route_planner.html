@@ -1094,6 +1094,7 @@
         if (state.drawType === type) {
             state.drawType = null;
             state.drawing = false;
+            map.dragging.enable();
             document.getElementById('drawBootBtn').classList.remove('btn-primary', 'text-white');
             document.getElementById('drawBootBtn').classList.add('bg-slate-100', 'text-slate-700');
             document.getElementById('drawActorBtn').classList.remove('btn-primary', 'text-white');
@@ -1105,11 +1106,20 @@
             }
             state.drawType = type;
             state.drawing = true;
+            map.dragging.disable();
             map.getContainer().style.cursor = 'crosshair';
             document.getElementById('drawBootBtn').classList.remove('bg-slate-100', 'text-slate-700');
-            document.getElementById('drawBootBtn').classList.add(type === 'boot' ? 'btn-primary text-white' : 'bg-slate-100 text-slate-700');
+            if (type === 'boot') {
+                document.getElementById('drawBootBtn').classList.add('btn-primary', 'text-white');
+            } else {
+                document.getElementById('drawBootBtn').classList.add('bg-slate-100', 'text-slate-700');
+            }
             document.getElementById('drawActorBtn').classList.remove('bg-slate-100', 'text-slate-700');
-            document.getElementById('drawActorBtn').classList.add(type === 'actor' ? 'btn-primary text-white' : 'bg-slate-100 text-slate-700');
+            if (type === 'actor') {
+                document.getElementById('drawActorBtn').classList.add('btn-primary', 'text-white');
+            } else {
+                document.getElementById('drawActorBtn').classList.add('bg-slate-100', 'text-slate-700');
+            }
         }
     }
 
@@ -1117,6 +1127,7 @@
     function enableTriggerPlacement(actorId, segmentIndex) {
         state.drawing = false;
         state.drawType = null;
+        map.dragging.disable();
         document.getElementById('drawBootBtn').classList.remove('btn-primary', 'text-white');
         document.getElementById('drawBootBtn').classList.add('bg-slate-100', 'text-slate-700');
         document.getElementById('drawActorBtn').classList.remove('btn-primary', 'text-white');
@@ -1132,6 +1143,7 @@
         state.triggerMode = false;
         state.pendingTriggerActorId = null;
         state.pendingTriggerSegmentIndex = null;
+        map.dragging.enable();
         map.getContainer().style.cursor = '';
     }
 
@@ -1232,6 +1244,7 @@
     map.on('dblclick', (e) => {
         state.drawing = false;
         state.drawType = null;
+        map.dragging.enable();
         map.getContainer().style.cursor = '';
         document.getElementById('drawBootBtn').classList.remove('btn-primary', 'text-white');
         document.getElementById('drawBootBtn').classList.add('bg-slate-100', 'text-slate-700');
