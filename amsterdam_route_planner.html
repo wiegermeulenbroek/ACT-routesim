@@ -1027,19 +1027,24 @@
         const points = [startPoint].concat(split.points || []);
         if (mergePoint && (!points.length || points[points.length - 1] !== mergePoint)) points.push(mergePoint);
         if (points.length < 2) return [{ time: 0, point: startPoint, endWait: 0 }];
-        let schedule = [{ time: 0, point: points[0], endWait: 0 }];
-        let current = 0;
-        points.slice(1).forEach((point, index) => {
-            const segment = split.segments[index] || {};
-            current += (dist(points[index], point) / 1000) / (segment.speed || actor.defaultSpeed || 5) * 3600;
-            let waitTime = Number(segment.waitTime) || 0;
-            if (!segment.syncToBoat && !waitTime && Number(segment.boatTriggerDist) > 0) {
+        const getWaitTime = (segment, elapsedTime) => {
+            if (Number(segment.waitTime) > 0) return Number(segment.waitTime);
+            if (!segment.syncToBoat && Number(segment.boatTriggerDist) > 0) {
                 const boatSpeed = parseFloat(document.getElementById('boatSpeed').value) || 6;
                 const triggerTime = (Number(segment.boatTriggerDist) / 1000) / boatSpeed * 3600;
-                waitTime = Math.max(0, triggerTime - (startTime + current));
+                return Math.max(0, triggerTime - (startTime + elapsedTime));
             }
-            const endWait = current + waitTime;
-            schedule.push({ time: current, point, endWait });
+            return 0;
+        };
+        let current = getWaitTime(split.segments[0] || {}, 0);
+        let schedule = [{ time: 0, point: points[0], endWait: current }];
+        points.slice(1).forEach((point, index) => {
+            const segment = split.segments[index] || {};
+            const travelTime = (dist(points[index], point) / 1000) / (segment.speed || actor.defaultSpeed || 5) * 3600;
+            const arrivalTime = current + travelTime;
+            const nextSegment = split.segments[index + 1] || {};
+            const endWait = arrivalTime + getWaitTime(nextSegment, arrivalTime);
+            schedule.push({ time: arrivalTime, point, endWait });
             current = endWait;
         });
         return schedule;
@@ -1349,6 +1354,34 @@
                         }
                     }
                 });
+                (actor.splits || []).forEach(split => {
+                    (split.segments || []).forEach((seg, segIndex) => {
+                        if (seg.syncToBoat || !(Number(seg.boatTriggerDist) > 0)) return;
+                        const triggerPoint = pointAtDistance(state.boot, Number(seg.boatTriggerDist));
+                        if (!triggerPoint) return;
+                        const triggerMarker = L.marker(triggerPoint, {
+                            icon: L.divIcon({
+                                className: 'trigger-marker',
+                                html: `<div style="width:0;height:0;border-left:8px solid transparent;border-right:8px solid transparent;border-bottom:14px solid ${split.color || '#0f766e'};filter:drop-shadow(0 2px 4px rgba(0,0,0,.3));"></div>`,
+                                iconSize: [16, 14],
+                                iconAnchor: [8, 7]
+                            }),
+                            zIndexOffset: 2000
+                        }).addTo(actorLayer).bindTooltip(`${actor.name} - ${split.name} - Trigger`, {
+                            permanent: false, direction: 'top', className: 'bg-white px-2 py-1 text-xs font-bold rounded border-2 border-indigo-400 shadow-md'
+                        });
+                        triggerMarker.on('contextmenu', event => {
+                            L.DomEvent.stopPropagation(event);
+                            if (confirm(`Trigger verwijderen voor ${actor.name} (${split.name})?`)) {
+                                saveState();
+                                split.segments[segIndex].boatTriggerDist = 0;
+                                fullRedraw();
+                                renderActorEditor();
+                                autoSave();
+                            }
+                        });
+                    });
+                });
             });
         }
 
@@ -1559,7 +1592,7 @@
                             }
                         }
                     }
-                    L.marker(splitState.secondary, { icon: getActorIcon(splitType, split ? split.color : '#0f766e') }).addTo(simLayer)
+                    L.marker(splitState.secondary, { icon: getActorIcon(splitType, split?.color || '#0f766e') }).addTo(simLayer)
                         .bindTooltip(`${actor.name} · persoon 2`, { direction: 'top', offset: [0, -12] });
                 }
             }
