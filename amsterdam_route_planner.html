@@ -88,6 +88,8 @@
         #timeline-toggle:hover { background: #eef2ff; color: #4338ca; }
         #project-name-dialog { position: fixed; inset: 0; z-index: 200; display: flex; align-items: center; justify-content: center; background: rgba(15,23,42,0.35); }
         #project-name-dialog.hidden { display: none; }
+        #app-notice { position: fixed; top: 76px; left: 50%; transform: translateX(-50%); z-index: 250; pointer-events: none; }
+        #app-notice.hidden { display: none; }
     </style>
 </head>
 <body class="bg-slate-50 text-slate-800 h-screen flex flex-col overflow-hidden">
@@ -267,6 +269,7 @@
                 <button type="button" onclick="closeProjectNameDialog()" class="px-3 py-2 text-sm text-slate-600 rounded-lg hover:bg-slate-100">Annuleren</button>
                 <button type="submit" class="btn-primary px-3 py-2 text-sm text-white rounded-lg">Opslaan</button>
             </div>
+            <div id="app-notice" class="hidden"></div>
         </form>
     </div>
 
@@ -454,6 +457,17 @@
         }
     }
 
+    let noticeTimer = null;
+    function showNotice(message, type = 'success') {
+        const notice = document.getElementById('app-notice');
+        notice.textContent = message;
+        notice.className = `px-4 py-2 rounded-lg shadow-lg text-sm font-medium ${
+            type === 'error' ? 'bg-red-600 text-white' : 'bg-emerald-600 text-white'
+        }`;
+        clearTimeout(noticeTimer);
+        noticeTimer = setTimeout(() => notice.classList.add('hidden'), 2800);
+    }
+
     function saveCurrentProject() {
         if (!state.currentProjectId) return;
         let projects = loadProjects();
@@ -499,6 +513,7 @@
         link.download = `${project.name.replace(/[^a-z0-9-_]+/gi, '_') || 'route-project'}.json`;
         link.click();
         URL.revokeObjectURL(url);
+        showNotice('Project opgeslagen als bestand.');
     }
 
     function importProject(event) {
@@ -506,7 +521,9 @@
         event.target.value = '';
         if (!file) return;
         const reader = new FileReader();
-        reader.onerror = () => alert('Het projectbestand kon niet worden gelezen.');
+        reader.onerror = () => {
+            showNotice('Het projectbestand kon niet worden gelezen.', 'error');
+        };
         reader.onload = () => {
             try {
                 const imported = JSON.parse(reader.result);
@@ -530,9 +547,10 @@
                 projects.push(project);
                 saveProjects(projects);
                 loadProject(project.id);
+                showNotice(`Project "${name}" geladen.`);
             } catch (error) {
                 console.error('Error importing project:', error);
-                alert('Dit is geen geldig Route Planner-projectbestand.');
+                showNotice('Dit is geen geldig Route Planner-projectbestand.', 'error');
             }
         };
         reader.readAsText(file);
@@ -623,6 +641,10 @@
         document.getElementById('boatSpeed').value = data.boatSpeed || 6;
         fullRedraw();
         renderProjectList();
+        updateUI(false);
+        updateSimulationMarkers();
+        updateTimeline();
+        setTimeout(() => map.invalidateSize(), 50);
     }
 
     function deleteProject(projectId) {
