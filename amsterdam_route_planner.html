@@ -25,6 +25,7 @@
         .song-segment { cursor: grab !important; transition: opacity 0.15s; }
         .song-segment:active { cursor: grabbing !important; opacity: 0.8; }
         .song-segment-label { pointer-events: none; font-weight: bold; font-size: 12px; text-shadow: 0 1px 2px rgba(255,255,255,0.8); }
+        .actor-segment-highlight { transition: opacity 0.2s ease, stroke-width 0.2s ease; }
         
         /* NIEUW: Delete button voor routepunten */
         .route-point-delete-btn { 
@@ -302,6 +303,7 @@
         
         const routeLayer = L.layerGroup().addTo(map);
         const actorLayer = L.layerGroup().addTo(map);
+        const actorHighlightLayer = L.layerGroup().addTo(map);
         const musicLayer = L.layerGroup().addTo(map);
         const simLayer = L.layerGroup().addTo(map);
 
@@ -326,6 +328,40 @@
             isMuted: false,
             musicListCollapsed: false
         };
+
+        let hoveredActorSegment = null;
+        let pinnedActorSegment = null;
+
+        function setActorSegmentHighlight(actorId, segmentIndex, pinned = false) {
+            const samePinned = pinnedActorSegment &&
+                pinnedActorSegment.actorId === actorId &&
+                pinnedActorSegment.segmentIndex === segmentIndex;
+            if (pinned && samePinned) {
+                pinnedActorSegment = null;
+            } else if (pinned) {
+                pinnedActorSegment = { actorId, segmentIndex };
+            }
+            hoveredActorSegment = segmentIndex === null ? null : { actorId, segmentIndex };
+            redrawActorSegmentHighlight();
+        }
+
+        function redrawActorSegmentHighlight() {
+            actorHighlightLayer.clearLayers();
+            const target = hoveredActorSegment || pinnedActorSegment;
+            if (!target) return;
+            const actor = state.actors.find(item => item.id === target.actorId);
+            if (!actor || !actor.points[target.segmentIndex] || !actor.points[target.segmentIndex + 1]) return;
+            L.polyline(
+                [actor.points[target.segmentIndex], actor.points[target.segmentIndex + 1]],
+                {
+                    color: actor.color || '#6366f1',
+                    weight: 11,
+                    opacity: 0.9,
+                    lineCap: 'round',
+                    className: 'actor-segment-highlight'
+                }
+            ).addTo(actorHighlightLayer);
+        }
 
     function toggleMusicList() {
         state.musicListCollapsed = !state.musicListCollapsed;
@@ -967,6 +1003,7 @@
     function fullRedraw() {
         routeLayer.clearLayers();
         actorLayer.clearLayers();
+        actorHighlightLayer.clearLayers();
         musicLayer.clearLayers();
 
         // Teken de bootroute lijn zodra er minstens twee punten zijn.
@@ -1170,6 +1207,7 @@
 
         updateUI();
         updateTimeline();
+        redrawActorSegmentHighlight();
     }
 
     map.on('mousemove', (e) => {
@@ -1391,6 +1429,9 @@
 
     function selectActor(actorId) {
         state.selectedActorId = actorId;
+        hoveredActorSegment = null;
+        pinnedActorSegment = null;
+        actorHighlightLayer.clearLayers();
         if (state.drawType) {
             state.drawType = null;
             state.drawing = false;
@@ -2097,7 +2138,7 @@
                 (seg.boatTriggerDist > 0 ||
                 (state.triggerMode && state.pendingTriggerActorId === actor.id && state.pendingTriggerSegmentIndex === i - 1));
             html += `
-                <div class="bg-gradient-to-br from-slate-50 to-slate-100 p-3 rounded-lg border border-slate-200" data-segment-index="${i}">
+                <div class="bg-gradient-to-br from-slate-50 to-slate-100 p-3 rounded-lg border border-slate-200 cursor-help" data-segment-index="${i - 1}">
                     <div class="flex justify-between items-center mb-2">
                         <span class="text-xs font-bold text-slate-600">Deel ${i} · ${d} m</span>
                     </div>
@@ -2181,6 +2222,20 @@
         container.innerHTML = html;
         const newSegmentScroller = container.querySelector('.max-h-96.overflow-y-auto');
         if (newSegmentScroller) newSegmentScroller.scrollTop = savedSegmentScroll;
+        container.querySelectorAll('[data-segment-index]').forEach(block => {
+            const segmentIndex = Number(block.dataset.segmentIndex);
+            block.addEventListener('mouseenter', () => {
+                setActorSegmentHighlight(actor.id, segmentIndex);
+            });
+            block.addEventListener('mouseleave', () => {
+                hoveredActorSegment = null;
+                redrawActorSegmentHighlight();
+            });
+            block.addEventListener('click', (event) => {
+                if (event.target.closest('input, select, button, label')) return;
+                setActorSegmentHighlight(actor.id, segmentIndex, true);
+            });
+        });
     }
 
     document.getElementById('muteBtn').addEventListener('click', () => {
