@@ -1031,9 +1031,9 @@
         const mergeDist = Math.max(startDist, Math.min(totalDist, Number(split.mergeDist) || 0));
         const mainTotal = mainSchedule[mainSchedule.length - 1]?.time || 0;
         const startTime = Number.isFinite(Number(split.startTime)) ? Number(split.startTime) :
-            (totalDist ? (startDist / totalDist) * mainTotal : 0);
+            getActorTimeAtDistance(actor, startDist);
         const mergeTime = Number.isFinite(Number(split.mergeTime)) ? Number(split.mergeTime) :
-            (totalDist ? (mergeDist / totalDist) * mainTotal : startTime);
+            getActorTimeAtDistance(actor, mergeDist);
         const startPoint = pointAtDistance(actor.points, startDist);
         const mergePoint = pointAtDistance(actor.points, mergeDist);
         const alternate = getSplitRouteSchedule(split, actor, startPoint);
@@ -1532,7 +1532,7 @@
                             }
                         }
                     }
-                    L.marker(splitState.secondary, { icon: getActorIcon(splitType, split?.color || '#0f766e') }).addTo(simLayer)
+                    L.marker(splitState.secondary, { icon: getActorIcon(splitType, split ? split.color : '#0f766e') }).addTo(simLayer)
                         .bindTooltip(`${actor.name} · persoon 2`, { direction: 'top', offset: [0, -12] });
                 }
             }
@@ -2284,7 +2284,7 @@
         const total = routeDist(actor.points);
         const split = {
             id: crypto.randomUUID(), name: `Split ${(actor.splits || []).length + 1}`,
-            startDist: 0, mergeDist: total, startTime: null, mergeTime: null, color: '#0f766e',
+            startDist: null, mergeDist: null, startTime: null, mergeTime: null, color: '#0f766e',
             points: [], segments: []
         };
         actor.splits = actor.splits || [];
@@ -2497,8 +2497,8 @@
                                 </div>
                             </div>
                             <div class="grid grid-cols-2 gap-2 text-[10px] text-slate-600 mb-2">
-                                <label>Start (m)<input type="number" min="0" value="${Math.round(split.startDist || 0)}" onchange="saveState();let s=state.actors.find(a=>a.id==='${actor.id}').splits.find(x=>x.id==='${split.id}');s.startDist=Math.max(0,parseFloat(this.value)||0);s.mergeDist=Math.max(s.mergeDist||0,s.startDist);fullRedraw();autoSave();" class="w-full border border-indigo-200 rounded px-1.5 py-1 bg-white"></label>
-                                <label>Merge (m)<input type="number" min="0" value="${Math.round(split.mergeDist || 0)}" onchange="saveState();let s=state.actors.find(a=>a.id==='${actor.id}').splits.find(x=>x.id==='${split.id}');s.mergeDist=Math.max(s.startDist||0,parseFloat(this.value)||0);fullRedraw();autoSave();" class="w-full border border-indigo-200 rounded px-1.5 py-1 bg-white"></label>
+                                <label>Start (m)<input type="number" min="0" placeholder="kies op route" value="${split.startDist ?? ''}" onchange="saveState();let s=state.actors.find(a=>a.id==='${actor.id}').splits.find(x=>x.id==='${split.id}');s.startDist=this.value===''?null:Math.max(0,parseFloat(this.value)||0);if(s.mergeDist!==null&&s.mergeDist<=s.startDist)s.mergeDist=null;fullRedraw();autoSave();" class="w-full border border-indigo-200 rounded px-1.5 py-1 bg-white"></label>
+                                <label>Merge (m)<input type="number" min="0" placeholder="kies later op route" value="${split.mergeDist ?? ''}" onchange="saveState();let s=state.actors.find(a=>a.id==='${actor.id}').splits.find(x=>x.id==='${split.id}');let value=this.value===''?null:Math.max(0,parseFloat(this.value)||0);s.mergeDist=value!==null&&s.startDist!==null&&value>s.startDist?value:null;fullRedraw();autoSave();" class="w-full border border-indigo-200 rounded px-1.5 py-1 bg-white"></label>
                             </div>
                             <div class="grid grid-cols-2 gap-2 text-[10px] text-slate-600 mb-2">
                                 <label>Starttijd (sec)<input type="number" min="0" placeholder="auto" value="${split.startTime ?? ''}" onchange="saveState();let s=state.actors.find(a=>a.id==='${actor.id}').splits.find(x=>x.id==='${split.id}');s.startTime=this.value===''?null:Math.max(0,parseFloat(this.value)||0);autoSave();" class="w-full border border-indigo-200 rounded px-1.5 py-1 bg-white"></label>
