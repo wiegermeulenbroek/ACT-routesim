@@ -313,6 +313,7 @@
             triggerMode: false,
             pendingTriggerActorId: null,
             pendingTriggerSegmentIndex: null,
+            pendingSplitTrigger: null,
             splitAction: null,
             pendingSplitId: null,
             boot: [],
@@ -1021,7 +1022,7 @@
         return schedule[schedule.length - 1].time;
     }
 
-    function getSplitRouteSchedule(split, actor, startPoint) {
+    function getSplitRouteSchedule(split, actor, startPoint, startTime = 0) {
         const mergePoint = pointAtDistance(actor.points, Number(split.mergeDist) || 0);
         const points = [startPoint].concat(split.points || []);
         if (mergePoint && (!points.length || points[points.length - 1] !== mergePoint)) points.push(mergePoint);
@@ -1031,7 +1032,13 @@
         points.slice(1).forEach((point, index) => {
             const segment = split.segments[index] || {};
             current += (dist(points[index], point) / 1000) / (segment.speed || actor.defaultSpeed || 5) * 3600;
-            const endWait = current + (Number(segment.waitTime) || 0);
+            let waitTime = Number(segment.waitTime) || 0;
+            if (!segment.syncToBoat && !waitTime && Number(segment.boatTriggerDist) > 0) {
+                const boatSpeed = parseFloat(document.getElementById('boatSpeed').value) || 6;
+                const triggerTime = (Number(segment.boatTriggerDist) / 1000) / boatSpeed * 3600;
+                waitTime = Math.max(0, triggerTime - (startTime + current));
+            }
+            const endWait = current + waitTime;
             schedule.push({ time: current, point, endWait });
             current = endWait;
         });
@@ -1680,6 +1687,27 @@
             }
             return;
         }
+        if (state.pendingSplitTrigger) {
+            const pending = state.pendingSplitTrigger;
+            const actor = state.actors.find(item => item.id === pending.actorId);
+            const split = actor?.splits?.find(item => item.id === pending.splitId);
+            if (actor && split) {
+                saveState();
+                while (split.segments.length <= pending.segmentIndex) {
+                    split.segments.push({ speed: actor.defaultSpeed || 5, type: actor.defaultType || 'walk', waitTime: 0 });
+                }
+                split.segments[pending.segmentIndex].boatTriggerDist = calculateDistanceAlongRoute(state.boot, e.latlng);
+                split.segments[pending.segmentIndex].syncToBoat = false;
+                split.segments[pending.segmentIndex].waitTime = 0;
+                state.pendingSplitTrigger = null;
+                map.dragging.enable();
+                map.getContainer().style.cursor = '';
+                fullRedraw();
+                updateUI(true);
+                autoSave();
+            }
+            return;
+        }
         if (state.drawType === 'split-alt') {
             const actor = state.actors.find(item => item.id === state.selectedActorId);
             const split = actor?.splits?.find(item => item.id === state.pendingSplitId);
@@ -2173,6 +2201,9 @@
         
         // If we're already playing the correct song
         if (activeAudioElement && activeSongId === targetSong.id) {
+            const simSpeed = Math.max(0.1, parseFloat(document.getElementById('simSpeed').value) || 1);
+            activeAudioElement.defaultPlaybackRate = simSpeed;
+            activeAudioElement.playbackRate = simSpeed;
             // Check if audio needs to be restarted (was paused or ended)
             if (activeAudioElement.paused || activeAudioElement.ended) {
                 activeAudioElement.currentTime = expectedTime;
@@ -2202,6 +2233,7 @@
         
         // IMPORTANT: Match playback speed to simulation speed, but preserve natural pitch
         const simSpeed = parseFloat(document.getElementById('simSpeed').value) || 1;
+        audio.defaultPlaybackRate = simSpeed;
         audio.preservesPitch = true;
         audio.mozPreservesPitch = true;
         audio.webkitPreservesPitch = true;
@@ -2379,6 +2411,46 @@
         autoSave();
     }
 
+    function enableSplitTriggerPlacement(actorId, splitId, segmentIndex) {
+        state.triggerMode = false;
+        state.pendingTriggerActorId = null;
+        state.pendingTriggerSegmentIndex = null;
+        state.pendingSplitTrigger = { actorId, splitId, segmentIndex };
+        state.drawType = null;
+        state.drawing = false;
+        map.dragging.disable();
+        map.getContainer().style.cursor = 'crosshair';
+        showNotice('Klik op de bootroute waar de split-trigger moet komen.');
+    }
+
+    function setSplitSegmentTrigger(actorId, splitId, segmentIndex, mode) {
+        const actor = state.actors.find(item => item.id === actorId);
+        const split = actor?.splits?.find(item => item.id === splitId);
+        if (!split) return;
+        saveState();
+        while (split.segments.length <= segmentIndex) {
+            split.segments.push({ speed: actor.defaultSpeed || 5, type: actor.defaultType || 'walk', waitTime: 0 });
+        }
+        const segment = split.segments[segmentIndex];
+        if (mode === 'none') {
+            segment.syncToBoat = false;
+            segment.waitTime = 0;
+            segment.boatTriggerDist = 0;
+            state.pendingSplitTrigger = null;
+        } else if (mode === 'trigger') {
+            segment.syncToBoat = false;
+            segment.waitTime = 0;
+            enableSplitTriggerPlacement(actorId, splitId, segmentIndex);
+        } else {
+            segment.syncToBoat = false;
+            segment.boatTriggerDist = 0;
+            if (!segment.waitTime) segment.waitTime = 60;
+            state.pendingSplitTrigger = null;
+        }
+        updateUI(true);
+        autoSave();
+    }
+
     function renderActorEditor() {
         let container = document.getElementById('actorEditor');
         const segmentScroller = container.querySelector('.max-h-96.overflow-y-auto');
@@ -2549,6 +2621,15 @@
                                         <label class="text-[10px] text-slate-500 block mt-1">Wachttijd (seconden)
                                             <input type="number" min="0" step="1" value="${segment.waitTime || 0}" onchange="updateSplitSegment('${actor.id}','${split.id}',${segmentIndex},'waitTime',this.value)" class="w-full border border-slate-200 rounded px-1.5 py-1 text-[10px]">
                                         </label>
+                                        <div class="flex items-center gap-2 mt-2 text-[10px]">
+                                            <span class="text-slate-500">Trigger:</span>
+                                            <label><input type="radio" name="split_trigger_${split.id}_${segmentIndex}" ${!segment.boatTriggerDist && !segment.waitTime ? 'checked' : ''} onchange="setSplitSegmentTrigger('${actor.id}','${split.id}',${segmentIndex},'none')"> Geen</label>
+                                            <label><input type="radio" name="split_trigger_${split.id}_${segmentIndex}" ${segment.boatTriggerDist > 0 ? 'checked' : ''} onchange="setSplitSegmentTrigger('${actor.id}','${split.id}',${segmentIndex},'trigger')"> Boot</label>
+                                            <label><input type="radio" name="split_trigger_${split.id}_${segmentIndex}" ${segment.waitTime > 0 && !segment.boatTriggerDist ? 'checked' : ''} onchange="setSplitSegmentTrigger('${actor.id}','${split.id}',${segmentIndex},'wait')"> Wacht</label>
+                                        </div>
+                                        ${segment.boatTriggerDist > 0 ? `
+                                            <button onclick="enableSplitTriggerPlacement('${actor.id}','${split.id}',${segmentIndex})" class="w-full mt-1 py-1 bg-indigo-600 text-white rounded text-[10px]">Klik bootroute (${Math.round(segment.boatTriggerDist)} m)</button>
+                                        ` : ''}
                                     </div>`;
                                 }).join('')}
                             </div>
@@ -2798,6 +2879,8 @@
         drawSplitAlternate,
         clearSplitAlternate,
         updateSplitSegment,
+        enableSplitTriggerPlacement,
+        setSplitSegmentTrigger,
         disableTriggerPlacement,
         enableTriggerPlacement,
         updateMapLayout,
