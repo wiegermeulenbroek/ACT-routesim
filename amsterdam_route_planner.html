@@ -344,6 +344,7 @@
                 mergeDist: Number.isFinite(Number(split.mergeDist)) ? Number(split.mergeDist) : 0,
                 startTime: Number.isFinite(Number(split.startTime)) ? Number(split.startTime) : null,
                 mergeTime: Number.isFinite(Number(split.mergeTime)) ? Number(split.mergeTime) : null,
+                color: split.color || '#0f766e',
                 points: Array.isArray(split.points) ? split.points : [],
                 segments: Array.isArray(split.segments) ? split.segments : []
             }));
@@ -1055,10 +1056,10 @@
                     }
                 }
             }
-            return { primary, secondary };
+            return { primary, secondary, splitId: split.id };
         }
         const shiftedMainTime = mergeTime + (time - joinTime);
-        return { primary: getActorPositionAtTime(actor, shiftedMainTime), secondary: getActorPositionAtTime(actor, shiftedMainTime) };
+        return { primary: getActorPositionAtTime(actor, shiftedMainTime), secondary: null };
     }
 
     function getActorSimulationEndTime(actor) {
@@ -1209,7 +1210,7 @@
                 const merge = pointAtDistance(actor.points, Number(split.mergeDist) || 0);
                 if (merge) alternatePoints.push(merge);
                 if (alternatePoints.length > 1) {
-                    L.polyline(alternatePoints, { color: actor.color, weight: 4, dashArray: '3, 7', opacity: 0.9 }).addTo(actorLayer);
+                    L.polyline(alternatePoints, { color: split.color || '#0f766e', weight: 4, dashArray: '3, 7', opacity: 0.9 }).addTo(actorLayer);
                 }
             });
         });
@@ -1520,7 +1521,18 @@
                     L.marker(pos, { icon: getActorIcon(currentType, actor.color) }).addTo(simLayer);
                 }
                 if (splitState.secondary) {
-                    L.marker(splitState.secondary, { icon: getActorIcon(actor.defaultType || 'walk', '#0f766e') }).addTo(simLayer)
+                    let splitType = actor.defaultType || 'walk';
+                    const split = (actor.splits || []).find(item => item.id === splitState.splitId);
+                    if (split && split.segments?.length) {
+                        const splitSchedule = getSplitRouteSchedule(split, actor, pointAtDistance(actor.points, Number(split.startDist) || 0));
+                        for (let i = 0; i < splitSchedule.length - 1; i++) {
+                            if (state.simTime >= splitSchedule[i].endWait && state.simTime <= splitSchedule[i + 1].time) {
+                                splitType = split.segments[i]?.type || splitType;
+                                break;
+                            }
+                        }
+                    }
+                    L.marker(splitState.secondary, { icon: getActorIcon(splitType, split?.color || '#0f766e') }).addTo(simLayer)
                         .bindTooltip(`${actor.name} · persoon 2`, { direction: 'top', offset: [0, -12] });
                 }
             }
@@ -2272,7 +2284,7 @@
         const total = routeDist(actor.points);
         const split = {
             id: crypto.randomUUID(), name: `Split ${(actor.splits || []).length + 1}`,
-            startDist: 0, mergeDist: total, startTime: null, mergeTime: null,
+            startDist: 0, mergeDist: total, startTime: null, mergeTime: null, color: '#0f766e',
             points: [], segments: []
         };
         actor.splits = actor.splits || [];
@@ -2475,7 +2487,14 @@
                             <div class="flex justify-between items-center mb-2">
                                 <input value="${split.name}" onchange="saveState();let s=state.actors.find(a=>a.id==='${actor.id}').splits.find(x=>x.id==='${split.id}');s.name=this.value;autoSave();"
                                     class="bg-transparent text-xs font-bold text-indigo-900 min-w-0 w-32 border-b border-indigo-200 outline-none">
-                                <button onclick="removeActorSplit('${actor.id}','${split.id}')" class="text-red-500 text-xs">Verwijder</button>
+                                <div class="flex items-center gap-2">
+                                    <label class="text-[10px] text-indigo-700">Kleur
+                                        <input type="color" value="${split.color || '#0f766e'}" title="Kleur van de splitacteur"
+                                            onchange="saveState();let s=state.actors.find(a=>a.id==='${actor.id}').splits.find(x=>x.id==='${split.id}');s.color=this.value;fullRedraw();autoSave();"
+                                            class="w-6 h-6 p-0 border-0 rounded cursor-pointer">
+                                    </label>
+                                    <button onclick="removeActorSplit('${actor.id}','${split.id}')" class="text-red-500 text-xs">Verwijder</button>
+                                </div>
                             </div>
                             <div class="grid grid-cols-2 gap-2 text-[10px] text-slate-600 mb-2">
                                 <label>Start (m)<input type="number" min="0" value="${Math.round(split.startDist || 0)}" onchange="saveState();let s=state.actors.find(a=>a.id==='${actor.id}').splits.find(x=>x.id==='${split.id}');s.startDist=Math.max(0,parseFloat(this.value)||0);s.mergeDist=Math.max(s.mergeDist||0,s.startDist);fullRedraw();autoSave();" class="w-full border border-indigo-200 rounded px-1.5 py-1 bg-white"></label>
