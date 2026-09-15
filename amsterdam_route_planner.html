@@ -150,8 +150,9 @@
                     </button>
                 </div>
                 <div id="projectList" class="space-y-1.5 max-h-48 overflow-y-auto"></div>
-                <div class="grid grid-cols-2 gap-2 mt-3">
+                <div class="grid grid-cols-3 gap-2 mt-3">
                     <button onclick="exportCurrentProject()" class="w-full py-2 text-xs font-medium border border-indigo-200 text-indigo-700 rounded-lg hover:bg-indigo-50">Project opslaan</button>
+                    <button onclick="openProjectNameDialog({ type: 'export-as' }, getCurrentProjectName())" class="w-full py-2 text-xs font-medium border border-indigo-200 text-indigo-700 rounded-lg hover:bg-indigo-50">Opslaan als</button>
                     <button onclick="document.getElementById('projectImportInput').click()" class="w-full py-2 text-xs font-medium border border-slate-300 text-slate-700 rounded-lg hover:bg-slate-50">Project laden</button>
                 </div>
                 <input id="projectImportInput" type="file" accept="application/json,.json" class="hidden" onchange="importProject(event)">
@@ -494,26 +495,34 @@
         };
     }
 
-    function exportCurrentProject() {
-        if (!state.currentProjectId) return;
-        saveCurrentProject();
+    function getCurrentProjectName() {
         const project = loadProjects().find(item => item.id === state.currentProjectId);
-        if (!project) return;
+        return project?.name || 'route-project';
+    }
+
+    function downloadProjectFile(name) {
+        const safeName = String(name || 'route-project').trim() || 'route-project';
         const exportData = {
             format: 'amsterdam-route-planner-project',
             version: 1,
             exportedAt: new Date().toISOString(),
-            name: project.name,
+            name: safeName,
             data: serializeProjectData()
         };
         const blob = new Blob([JSON.stringify(exportData, null, 2)], { type: 'application/json' });
         const url = URL.createObjectURL(blob);
         const link = document.createElement('a');
         link.href = url;
-        link.download = `${project.name.replace(/[^a-z0-9-_]+/gi, '_') || 'route-project'}.json`;
+        link.download = `${safeName.replace(/[^a-z0-9-_]+/gi, '_') || 'route-project'}.json`;
         link.click();
         URL.revokeObjectURL(url);
-        showNotice('Project opgeslagen als bestand.');
+        showNotice(`Project opgeslagen als "${safeName}".`);
+    }
+
+    function exportCurrentProject() {
+        if (!state.currentProjectId) return;
+        saveCurrentProject();
+        downloadProjectFile(getCurrentProjectName());
     }
 
     function importProject(event) {
@@ -527,9 +536,22 @@
         reader.onload = () => {
             try {
                 const imported = JSON.parse(reader.result);
-                if (imported?.format !== 'amsterdam-route-planner-project' || !imported.data) {
+                if (imported?.format !== 'amsterdam-route-planner-project' || !imported.data ||
+                    !Array.isArray(imported.data.boot) || !Array.isArray(imported.data.actors) ||
+                    !Array.isArray(imported.data.songs) || !Array.isArray(imported.data.uploadedMusic)) {
                     throw new Error('Ongeldig projectbestand');
                 }
+                const importedData = {
+                    boot: imported.data.boot,
+                    actors: imported.data.actors.map(actor => ({
+                        ...actor,
+                        points: Array.isArray(actor.points) ? actor.points : [],
+                        segments: Array.isArray(actor.segments) ? actor.segments : []
+                    })),
+                    songs: imported.data.songs,
+                    uploadedMusic: imported.data.uploadedMusic,
+                    boatSpeed: imported.data.boatSpeed || 6
+                };
                 const projects = loadProjects();
                 const baseName = String(imported.name || 'Geïmporteerd project').trim() || 'Geïmporteerd project';
                 let name = baseName;
@@ -542,12 +564,12 @@
                     name,
                     createdAt: Date.now(),
                     updatedAt: Date.now(),
-                    data: imported.data
+                    data: importedData
                 };
                 projects.push(project);
                 saveProjects(projects);
                 loadProject(project.id);
-                showNotice(`Project "${name}" geladen.`);
+                showNotice(`Project "${name}" geladen (${importedData.boot.length} bootpunten, ${importedData.songs.length} songs).`);
             } catch (error) {
                 console.error('Error importing project:', error);
                 showNotice('Dit is geen geldig Route Planner-projectbestand.', 'error');
@@ -562,7 +584,8 @@
         projectNameDialogAction = action;
         document.getElementById('project-name-title').textContent =
             action.type === 'rename' ? 'Project hernoemen' :
-            action.type === 'actor-rename' ? 'Acteur hernoemen' : 'Nieuw project';
+            action.type === 'actor-rename' ? 'Acteur hernoemen' :
+            action.type === 'export-as' ? 'Project opslaan als' : 'Nieuw project';
         const input = document.getElementById('project-name-input');
         input.value = currentName;
         document.getElementById('project-name-dialog').classList.remove('hidden');
@@ -580,7 +603,9 @@
         if (!name || !projectNameDialogAction) return;
         const action = projectNameDialogAction;
         closeProjectNameDialog();
-        if (action.type === 'rename') {
+        if (action.type === 'export-as') {
+            downloadProjectFile(name);
+        } else if (action.type === 'rename') {
             const projects = loadProjects();
             const project = projects.find(p => p.id === action.projectId);
             if (!project) return;
@@ -2339,6 +2364,8 @@
         handleSongDragStart,
         addActor,
         loadProject,
+        getCurrentProjectName,
+        openProjectNameDialog,
         exportCurrentProject,
         importProject,
         renameProject,
