@@ -538,9 +538,8 @@
         if (!imported || imported.format !== PROJECT_FILE_FORMAT || !imported.data) {
             throw new Error('Ongeldig projectbestand');
         }
-        const version = imported.version === undefined ? 1 : imported.version;
-        if (!Number.isInteger(version) || version < 1 || version > PROJECT_FILE_VERSION) {
-            throw new Error(`Niet-ondersteunde projectversie: ${version}`);
+        if (!Number.isInteger(imported.version) || imported.version < 1 || imported.version > PROJECT_FILE_VERSION) {
+            throw new Error(`Niet-ondersteunde projectversie: ${imported.version}`);
         }
         const data = imported.data;
         if (!Array.isArray(data.boot) || !Array.isArray(data.actors) ||
@@ -549,7 +548,7 @@
         }
         return {
             name: String(imported.name || 'route-project'),
-            version,
+            version: imported.version,
             data: {
                 boot: data.boot,
                 actors: data.actors.map(actor => ({
@@ -606,12 +605,9 @@
                 const normalized = normalizeProjectFile(JSON.parse(reader.result));
                 const importedData = normalized.data;
                 saveCurrentProject();
-                const fileBaseName = file.name.replace(/\.[^.]+$/, '').trim();
                 const importedProject = {
                     id: crypto.randomUUID(),
-                    name: (normalized.name.trim() && normalized.name !== 'route-project')
-                        ? normalized.name.trim()
-                        : (fileBaseName || 'Geïmporteerd project'),
+                    name: normalized.name.trim() || 'Geïmporteerd project',
                     createdAt: Date.now(),
                     updatedAt: Date.now(),
                     data: importedData
