@@ -84,6 +84,8 @@
         #bottom-timeline > p, #bottom-timeline > .flex.justify-between.text-\[10px\] { display: none; }
         #timeline-toggle { position: fixed; right: 16px; bottom: 58px; z-index: 40; height: 24px; padding: 0 10px; border: 1px solid #cbd5e1; border-bottom: 0; border-radius: 6px 6px 0 0; background: white; color: #475569; box-shadow: 0 -1px 4px rgba(15,23,42,0.08); font-size: 11px; }
         #timeline-toggle:hover { background: #eef2ff; color: #4338ca; }
+        #project-name-dialog { position: fixed; inset: 0; z-index: 200; display: flex; align-items: center; justify-content: center; background: rgba(15,23,42,0.35); }
+        #project-name-dialog.hidden { display: none; }
     </style>
 </head>
 <body class="bg-slate-50 text-slate-800 h-screen flex flex-col overflow-hidden">
@@ -256,6 +258,16 @@
         </div>
         <p class="text-[10px] text-slate-500 mt-1">Sleep blokken of de witte marker om door de tijd te spoelen.</p>
     </section>
+    <div id="project-name-dialog" class="hidden">
+        <form id="project-name-form" class="w-80 bg-white rounded-xl shadow-xl p-5" onsubmit="submitProjectName(event)">
+            <h3 id="project-name-title" class="text-sm font-bold text-slate-800 mb-3">Nieuw project</h3>
+            <input id="project-name-input" type="text" maxlength="80" required class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 outline-none" placeholder="Projectnaam">
+            <div class="flex justify-end gap-2 mt-4">
+                <button type="button" onclick="closeProjectNameDialog()" class="px-3 py-2 text-sm text-slate-600 rounded-lg hover:bg-slate-100">Annuleren</button>
+                <button type="submit" class="btn-primary px-3 py-2 text-sm text-white rounded-lg">Opslaan</button>
+            </div>
+        </form>
+    </div>
 
 <script>
     // Wacht tot de DOM volledig geladen is voordat we de kaart initialiseren
@@ -463,9 +475,47 @@
         };
     }
 
+    let projectNameDialogAction = null;
+
+    function openProjectNameDialog(action, currentName = '') {
+        projectNameDialogAction = action;
+        document.getElementById('project-name-title').textContent = action.type === 'rename' ? 'Project hernoemen' : 'Nieuw project';
+        const input = document.getElementById('project-name-input');
+        input.value = currentName;
+        document.getElementById('project-name-dialog').classList.remove('hidden');
+        requestAnimationFrame(() => { input.focus(); input.select(); });
+    }
+
+    function closeProjectNameDialog() {
+        projectNameDialogAction = null;
+        document.getElementById('project-name-dialog').classList.add('hidden');
+    }
+
+    function submitProjectName(event) {
+        event.preventDefault();
+        const name = document.getElementById('project-name-input').value.trim();
+        if (!name || !projectNameDialogAction) return;
+        const action = projectNameDialogAction;
+        closeProjectNameDialog();
+        if (action.type === 'rename') {
+            const projects = loadProjects();
+            const project = projects.find(p => p.id === action.projectId);
+            if (!project) return;
+            project.name = name;
+            project.updatedAt = Date.now();
+            saveProjects(projects);
+            renderProjectList();
+        } else {
+            createNewProject(name);
+        }
+    }
+
     function createNewProject(defaultName = null) {
-        let name = defaultName || prompt('Projectnaam:', `Rondvaart ${new Date().toLocaleDateString('nl-NL')}`);
-        if (!name || !name.trim()) return false;
+        if (!defaultName) {
+            openProjectNameDialog({ type: 'create' });
+            return false;
+        }
+        let name = defaultName;
         
         let projects = loadProjects();
         let newProject = {
@@ -520,12 +570,7 @@
         let projects = loadProjects();
         let project = projects.find(p => p.id === projectId);
         if (!project) return;
-        let newName = prompt('Nieuwe projectnaam:', project.name);
-        if (!newName || !newName.trim()) return;
-        project.name = newName.trim();
-        project.updatedAt = Date.now();
-        saveProjects(projects);
-        renderProjectList();
+        openProjectNameDialog({ type: 'rename', projectId }, project.name);
     }
 
     function renderProjectList() {
@@ -1781,12 +1826,11 @@
         // Apply mute state
         audio.muted = state.isMuted;
         
-        audio.play().catch(e => console.log('Audio play blocked:', e));
-        
         activeAudioElement = audio;
         activeSongId = targetSong.id;
         audioOffsetInSong = expectedTime;
         boatDistWhenStarted = currentBoatDist;
+        audio.play().catch(e => console.warn('Audio play blocked until the next user interaction:', e));
         
         // Handle audio ending naturally
         audio.addEventListener('ended', () => {
@@ -1864,6 +1908,9 @@
         for (let i = 1; i < actor.points.length; i++) {
             let d = Math.round(dist(actor.points[i - 1], actor.points[i]));
             let seg = actor.segments[i - 1] || { speed: actor.defaultSpeed || 5, type: actor.defaultType || 'walk', waitTime: 0, syncToBoat: false, boatTriggerDist: 0 };
+            const triggerSelected = !seg.syncToBoat && seg.waitTime === 0 &&
+                (seg.boatTriggerDist > 0 ||
+                (state.triggerMode && state.pendingTriggerActorId === actor.id && state.pendingTriggerSegmentIndex === i - 1));
             html += `
                 <div class="bg-gradient-to-br from-slate-50 to-slate-100 p-3 rounded-lg border border-slate-200" data-segment-index="${i}">
                     <div class="flex justify-between items-center mb-2">
@@ -1894,7 +1941,7 @@
                                 class="rounded text-indigo-600 focus:ring-indigo-500">
                             <label for="geen_${i}" class="text-xs font-medium text-slate-700 cursor-pointer">Geen</label>
                             
-                            <input type="radio" name="trigger_type_${i}" id="trigger_${i}" ${!seg.syncToBoat && seg.waitTime === 0 && seg.boatTriggerDist ? 'checked' : ''} 
+                            <input type="radio" name="trigger_type_${i}" id="trigger_${i}" ${triggerSelected ? 'checked' : ''}
                                 onchange="saveState();let a=state.actors.find(x=>x.id==='${actor.id}');a.segments[${i-1}].syncToBoat=false;a.segments[${i-1}].waitTime=0;enableTriggerPlacement('${actor.id}', ${i-1});updateUI(true);autoSave();"
                                 class="ml-3 rounded text-indigo-600 focus:ring-indigo-500">
                             <label for="trigger_${i}" class="text-xs font-medium text-slate-700 cursor-pointer">Trigger</label>
@@ -1907,7 +1954,7 @@
                         ${!seg.syncToBoat && seg.waitTime === 0 && !seg.boatTriggerDist ? `
                         <p class="text-[10px] text-slate-500 italic mb-2">Actor loopt direct door zonder te wachten.</p>
                         ` : ``}
-                        ${!seg.syncToBoat && seg.waitTime === 0 && seg.boatTriggerDist ? `
+                        ${triggerSelected ? `
                         <p class="text-[10px] text-slate-500 italic mb-2">Klik op de bootroute waar je de trigger wilt plaatsen.</p>
                         <button onclick="enableTriggerPlacement('${actor.id}', ${i-1})" class="w-full py-1.5 px-3 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium rounded-lg transition-colors flex items-center justify-center gap-1">
                             <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
@@ -1984,6 +2031,8 @@
             btn.classList.add('bg-gradient-to-br', 'from-amber-500', 'to-orange-600');
             // Resume audio if we have a paused track
             resumeAudio();
+            // Start the first track directly from the user gesture so browser autoplay policy allows it.
+            playUploadedMusic();
             requestAnimationFrame(simulationLoop);
         } else {
             btn.innerHTML = `<svg class="w-4 h-4" fill="currentColor" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg> Start`;
@@ -2154,7 +2203,9 @@
         enableTriggerPlacement,
         updateMapLayout,
         togglePanel,
-        toggleTimeline
+        toggleTimeline,
+        closeProjectNameDialog,
+        submitProjectName
     });
     updateUI(false);
     }); // Sluit de DOMContentLoaded listener
