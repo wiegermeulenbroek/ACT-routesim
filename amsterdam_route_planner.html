@@ -78,6 +78,8 @@
         #bottom-timeline { transition: transform 0.2s ease; }
         #bottom-timeline.timeline-hidden { transform: translateY(100%); }
         #bottom-timeline.timeline-hidden { pointer-events: none; }
+        #bottom-timeline { height: 112px; padding: 12px 20px; box-shadow: 0 -2px 8px rgba(15,23,42,0.08); }
+        #bottom-timeline .timeline-track { height: 32px; }
     </style>
 </head>
 <body class="bg-slate-50 text-slate-800 h-screen flex flex-col overflow-hidden">
@@ -237,12 +239,12 @@
         </aside>
     </div>
 
-    <section id="bottom-timeline" class="fixed left-0 right-0 bottom-0 h-48 bg-white border-t border-slate-200 shadow-[0_-4px_12px_rgba(15,23,42,0.12)] z-[30] p-5">
-        <div class="flex justify-between items-end mb-3">
+    <section id="bottom-timeline" class="fixed left-0 right-0 bottom-0 bg-white border-t border-slate-200 z-[30]">
+        <div class="flex justify-between items-end mb-2">
             <h3 class="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Tijdlijn</h3>
             <span id="simTimeDisplay" class="text-sm font-mono font-bold text-indigo-600 bg-indigo-50 px-2 py-1 rounded">00:00 / 00:00</span>
         </div>
-        <div id="timelineTrack" class="timeline-track h-14">
+        <div id="timelineTrack" class="timeline-track">
             <div id="timelineProgress" class="timeline-progress"></div>
             <div id="timelineBlocks" class="absolute inset-0 pointer-events-none"></div>
             <div id="timelineThumb" class="timeline-thumb" style="left: 0%"></div>
@@ -251,7 +253,7 @@
             <span>00:00</span>
             <span id="timelineEnd">00:00</span>
         </div>
-        <p class="text-[11px] text-slate-500 mt-2 bg-slate-50 p-2 rounded border border-slate-200">Sleep de paarse blokken of de witte marker om door de tijd te spoelen.</p>
+        <p class="text-[10px] text-slate-500 mt-1">Sleep blokken of de witte marker om door de tijd te spoelen.</p>
     </section>
 
 <script>
@@ -393,7 +395,8 @@
         const mapElement = document.getElementById('map');
         mapElement.style.left = leftCollapsed ? '0' : '20rem';
         mapElement.style.right = rightCollapsed ? '0' : '24rem';
-        mapElement.style.bottom = timelineVisible ? '190px' : '0';
+        mapElement.style.bottom = timelineVisible ? '112px' : '0';
+        mapElement.style.height = 'auto';
         setTimeout(() => map.invalidateSize(), 220);
     }
 
@@ -2087,6 +2090,7 @@
         createNewProject();
     }
     renderProjectList();
+    updateMapLayout();
 
     // Inline handlers in dynamically rendered controls resolve names on window.
     // Keep the existing handlers working while the app remains a single HTML file.
@@ -2114,6 +2118,7 @@
         updateActorSegmentSpeedForType,
         disableTriggerPlacement,
         enableTriggerPlacement,
+        updateMapLayout,
         togglePanel,
         toggleTimeline
     });
