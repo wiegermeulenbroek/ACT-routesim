@@ -1903,16 +1903,12 @@
         const savedSegmentScroll = segmentScroller ? segmentScroller.scrollTop : 0;
         let actor = state.actors.find(a => a.id === state.selectedActorId);
         if (!actor) {
-            container.innerHTML = '<p class="text-sm text-slate-500 italic">Selecteer een acteur uit de linkerlijst om details te bewerken.</p>';
+            container.innerHTML = '<p class="text-sm text-slate-500 italic">Selecteer een acteur uit de rechterlijst om details te bewerken.</p>';
             return;
         }
         
         let html = `
             <div class="space-y-4">
-                <div>
-                    <label class="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Naam</label>
-                    <input type="text" value="${actor.name}" onchange="saveState();let a=state.actors.find(x=>x.id==='${actor.id}');a.name=this.value;renderActorList();autoSave();" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 outline-none input-modern">
-                </div>
                 <button id="drawActorBtn" onclick="toggleDraw('actor')" class="hidden">
                     <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"/></svg>
                 </button>
