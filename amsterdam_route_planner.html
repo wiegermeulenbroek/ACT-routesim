@@ -824,6 +824,16 @@
 
     let activeSongRouteDrag = null;
 
+    function updateSongRouteGeometry(line, label, startDist, endDist) {
+        const points = [];
+        const steps = 50;
+        for (let i = 0; i <= steps; i++) {
+            points.push(pointAtDistance(state.boot, startDist + (i / steps) * (endDist - startDist)));
+        }
+        line.setLatLngs(points);
+        label.setLatLng(pointAtDistance(state.boot, (startDist + endDist) / 2));
+    }
+
     function fullRedraw() {
         routeLayer.clearLayers();
         actorLayer.clearLayers();
@@ -955,19 +965,18 @@
                             interactive: false
                         }).addTo(musicLayer);
 
-                        let isDragging = false;
-                        let dragStartDist = 0;
-
                         segmentLine.on('mousedown', (e) => {
-                            isDragging = true;
-                            dragStartDist = findDistanceAlongRoute(state.boot, e.latlng);
+                            const dragStartDist = findDistanceAlongRoute(state.boot, e.latlng);
                             activeSongRouteDrag = {
                                 songId: song.id,
                                 dragStartDist,
                                 originalStartDist: startDist,
-                                songLength: endDist - startDist
+                                songLength: endDist - startDist,
+                                line: segmentLine,
+                                label
                             };
                             map.dragging.disable();
+                            L.DomEvent.stopPropagation(e);
                             L.DomEvent.disableClickPropagation(e.originalEvent);
                             saveState();
                         });
@@ -983,25 +992,6 @@
                             }
                         });
 
-                        map.on('mousemove', (e) => {
-                            if (!activeSongRouteDrag || activeSongRouteDrag.songId !== song.id) return;
-                            let newDist = findDistanceAlongRoute(state.boot, e.latlng);
-                            let deltaDist = newDist - activeSongRouteDrag.dragStartDist;
-                            let newStartDist = activeSongRouteDrag.originalStartDist + deltaDist;
-                            newStartDist = Math.max(0, Math.min(totalDist - activeSongRouteDrag.songLength, newStartDist));
-                            song.startDist = newStartDist;
-                            song.endDist = newStartDist + activeSongRouteDrag.songLength;
-                            fullRedraw();
-                        });
-
-                        map.on('mouseup', () => {
-                            if (activeSongRouteDrag && activeSongRouteDrag.songId === song.id) {
-                                activeSongRouteDrag = null;
-                                isDragging = false;
-                                map.dragging.enable();
-                                autoSave();
-                            }
-                        });
                     }
                 });
             }
@@ -1051,6 +1041,32 @@
         updateUI();
         updateTimeline();
     }
+
+    map.on('mousemove', (e) => {
+        if (!activeSongRouteDrag) return;
+        const drag = activeSongRouteDrag;
+        const song = state.songs.find(item => item.id === drag.songId);
+        if (!song) return;
+
+        const totalDist = routeDist(state.boot);
+        const deltaDist = findDistanceAlongRoute(state.boot, e.latlng) - drag.dragStartDist;
+        const newStartDist = Math.max(
+            0,
+            Math.min(totalDist - drag.songLength, drag.originalStartDist + deltaDist)
+        );
+        song.startDist = newStartDist;
+        song.endDist = newStartDist + drag.songLength;
+        updateSongRouteGeometry(drag.line, drag.label, song.startDist, song.endDist);
+    });
+
+    map.on('mouseup', () => {
+        if (!activeSongRouteDrag) return;
+        activeSongRouteDrag = null;
+        map.dragging.enable();
+        fullRedraw();
+        updateTimeline();
+        autoSave();
+    });
 
     function updateUI(preserveScroll = true) {
         // Save scroll positions before re-rendering
