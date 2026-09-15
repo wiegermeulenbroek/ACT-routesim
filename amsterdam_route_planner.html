@@ -443,21 +443,26 @@
         let projects = loadProjects();
         let idx = projects.findIndex(p => p.id === state.currentProjectId);
         if (idx >= 0) {
-            projects[idx].data = {
-                boot: state.boot.map(p => [p.lat, p.lng]),
-                actors: state.actors.map(a => ({ ...a, points: a.points.map(p => [p.lat, p.lng]) })),
-                songs: state.songs,
-                boatSpeed: document.getElementById('boatSpeed').value
-            };
+            projects[idx].data = serializeProjectData();
             projects[idx].updatedAt = Date.now();
             saveProjects(projects);
             renderProjectList();
         }
     }
 
-    function createNewProject() {
-        let name = prompt('Projectnaam:', `Rondvaart ${new Date().toLocaleDateString('nl-NL')}`);
-        if (!name || !name.trim()) return;
+    function serializeProjectData() {
+        return {
+            boot: state.boot.map(p => [p.lat, p.lng]),
+            actors: state.actors.map(a => ({ ...a, points: a.points.map(p => [p.lat, p.lng]) })),
+            songs: state.songs,
+            uploadedMusic: state.uploadedMusic || [],
+            boatSpeed: document.getElementById('boatSpeed').value
+        };
+    }
+
+    function createNewProject(defaultName = null) {
+        let name = defaultName || prompt('Projectnaam:', `Rondvaart ${new Date().toLocaleDateString('nl-NL')}`);
+        if (!name || !name.trim()) return false;
         
         let projects = loadProjects();
         let newProject = {
@@ -465,28 +470,32 @@
             name: name.trim(),
             createdAt: Date.now(),
             updatedAt: Date.now(),
-            data: { boot: [], actors: [], songs: [], boatSpeed: 6 }
+            data: { boot: [], actors: [], songs: [], uploadedMusic: [], boatSpeed: 6 }
         };
         projects.push(newProject);
         saveProjects(projects);
         loadProject(newProject.id);
+        return true;
     }
 
     function loadProject(projectId) {
         let projects = loadProjects();
         let project = projects.find(p => p.id === projectId);
         if (!project) return;
+        if (state.currentProjectId && state.currentProjectId !== projectId) saveCurrentProject();
         state.currentProjectId = projectId;
         localStorage.setItem(CURRENT_PROJECT_KEY, projectId);
-        state.boot = project.data.boot.map(p => L.latLng(p[0], p[1]));
-        state.actors = project.data.actors.map(a => ({ ...a, points: a.points.map(p => L.latLng(p[0], p[1])) }));
-        state.songs = project.data.songs || [];
+        const data = project.data || {};
+        state.boot = (data.boot || []).map(p => L.latLng(p[0], p[1]));
+        state.actors = (data.actors || []).map(a => ({ ...a, points: (a.points || []).map(p => L.latLng(p[0], p[1])), segments: a.segments || [] }));
+        state.songs = data.songs || [];
+        state.uploadedMusic = data.uploadedMusic || [];
         state.selectedActorId = null;
         state.simTime = 0;
         state.isPlaying = false;
         state.undoStack = [];
         state.redoStack = [];
-        document.getElementById('boatSpeed').value = project.data.boatSpeed || 6;
+        document.getElementById('boatSpeed').value = data.boatSpeed || 6;
         fullRedraw();
         renderProjectList();
     }
@@ -806,7 +815,6 @@
                     });
                     marker.on('dblclick', (e) => {
                         L.DomEvent.stopPropagation(e);
-                        if (i === 0 || i === state.boot.length - 1) return;
                         deleteRoutePoint(null, i, 'boot');
                     });
             });
@@ -848,7 +856,6 @@
                     });
                     marker.on('dblclick', (e) => {
                         L.DomEvent.stopPropagation(e);
-                        if (i === 0 || i === actor.points.length - 1) return;
                         deleteRoutePoint(null, i, 'actor', actor.id);
                     });
                 });
@@ -1360,24 +1367,21 @@
         }
         
         if (routeType === 'boot') {
-            if (index === 0 || index === state.boot.length - 1) {
-                alert('Start- en eindpunten kunnen niet worden verwijderd.');
-                return;
-            }
-            if (!confirm(`Weet je zeker dat je routepunt ${index + 1} wilt verwijderen?`)) return;
+            if (index < 0 || index >= state.boot.length) return;
+            if (!confirm(`Weet je zeker dat je routepunt ${index === 0 ? 'START' : index === state.boot.length - 1 ? 'EINDE' : index + 1} wilt verwijderen?`)) return;
             saveState();
             state.boot.splice(index, 1);
         } else if (routeType === 'actor' && actorId) {
             let actor = state.actors.find(a => a.id === actorId);
-            if (!actor) return;
-            if (index === 0 || index === actor.points.length - 1) {
-                alert('Start- en eindpunten kunnen niet worden verwijderd.');
-                return;
-            }
-            if (!confirm(`Weet je zeker dat je routepunt ${index + 1} van ${actor.name} wilt verwijderen?`)) return;
+            if (!actor || index < 0 || index >= actor.points.length) return;
+            if (!confirm(`Weet je zeker dat je routepunt ${index === 0 ? 'START' : index === actor.points.length - 1 ? 'EINDE' : index + 1} van ${actor.name} wilt verwijderen?`)) return;
             saveState();
             actor.points.splice(index, 1);
-            if (index > 0) actor.segments.splice(index - 1, 1);
+            if (actor.segments.length > 0) {
+                const segmentIndex = index === 0 ? 0 : index - 1;
+                actor.segments.splice(segmentIndex, 1);
+            }
+            actor.segments = actor.segments.slice(0, Math.max(0, actor.points.length - 1));
         }
         fullRedraw();
         autoSave();
@@ -2116,7 +2120,7 @@
     } else if (projects.length > 0) {
         loadProject(projects[0].id);
     } else {
-        createNewProject();
+        createNewProject(`Rondvaart ${new Date().toLocaleDateString('nl-NL')}`);
     }
     renderProjectList();
     updateMapLayout();
