@@ -438,6 +438,8 @@
 
     const PROJECTS_KEY = 'amsterdam_planner_projects_v3'; // Versie verhoogd voor schone start
     const CURRENT_PROJECT_KEY = 'amsterdam_planner_current_v3';
+    const PROJECT_FILE_FORMAT = 'amsterdam-route-planner-project';
+    const PROJECT_FILE_VERSION = 1;
 
     function loadProjects() {
         try {
@@ -494,6 +496,36 @@
         };
     }
 
+    // Keep this migration boundary stable when the app's internal state evolves.
+    function normalizeProjectFile(imported) {
+        if (!imported || imported.format !== PROJECT_FILE_FORMAT || !imported.data) {
+            throw new Error('Ongeldig projectbestand');
+        }
+        if (!Number.isInteger(imported.version) || imported.version < 1 || imported.version > PROJECT_FILE_VERSION) {
+            throw new Error(`Niet-ondersteunde projectversie: ${imported.version}`);
+        }
+        const data = imported.data;
+        if (!Array.isArray(data.boot) || !Array.isArray(data.actors) ||
+            !Array.isArray(data.songs) || !Array.isArray(data.uploadedMusic)) {
+            throw new Error('Ongeldige projectgegevens');
+        }
+        return {
+            name: String(imported.name || 'route-project'),
+            version: imported.version,
+            data: {
+                boot: data.boot,
+                actors: data.actors.map(actor => ({
+                    ...actor,
+                    points: Array.isArray(actor.points) ? actor.points : [],
+                    segments: Array.isArray(actor.segments) ? actor.segments : []
+                })),
+                songs: data.songs,
+                uploadedMusic: data.uploadedMusic,
+                boatSpeed: data.boatSpeed || 6
+            }
+        };
+    }
+
     function getCurrentProjectName() {
         const project = loadProjects().find(item => item.id === state.currentProjectId);
         return project?.name || 'route-project';
@@ -502,8 +534,8 @@
     function downloadProjectFile(name) {
         const safeName = String(name || 'route-project').trim() || 'route-project';
         const exportData = {
-            format: 'amsterdam-route-planner-project',
-            version: 1,
+            format: PROJECT_FILE_FORMAT,
+            version: PROJECT_FILE_VERSION,
             exportedAt: new Date().toISOString(),
             name: safeName,
             data: serializeProjectData()
@@ -529,23 +561,8 @@
         };
         reader.onload = () => {
             try {
-                const imported = JSON.parse(reader.result);
-                if (imported?.format !== 'amsterdam-route-planner-project' || !imported.data ||
-                    !Array.isArray(imported.data.boot) || !Array.isArray(imported.data.actors) ||
-                    !Array.isArray(imported.data.songs) || !Array.isArray(imported.data.uploadedMusic)) {
-                    throw new Error('Ongeldig projectbestand');
-                }
-                const importedData = {
-                    boot: imported.data.boot,
-                    actors: imported.data.actors.map(actor => ({
-                        ...actor,
-                        points: Array.isArray(actor.points) ? actor.points : [],
-                        segments: Array.isArray(actor.segments) ? actor.segments : []
-                    })),
-                    songs: imported.data.songs,
-                    uploadedMusic: imported.data.uploadedMusic,
-                    boatSpeed: imported.data.boatSpeed || 6
-                };
+                const normalized = normalizeProjectFile(JSON.parse(reader.result));
+                const importedData = normalized.data;
                 state.boot = importedData.boot.map(point => L.latLng(point[0], point[1]));
                 state.actors = importedData.actors.map(actor => ({
                     ...actor,
@@ -566,7 +583,7 @@
                 updateTimeline();
                 autoSave();
                 setTimeout(() => map.invalidateSize(), 50);
-                showNotice(`Bestand "${file.name}" geladen (${importedData.boot.length} bootpunten, ${importedData.actors.length} acteurs, ${importedData.songs.length} songs).`);
+                showNotice(`Bestand "${file.name}" geladen (versie ${normalized.version}; ${importedData.boot.length} bootpunten, ${importedData.actors.length} acteurs, ${importedData.songs.length} songs).`);
             } catch (error) {
                 console.error('Error importing project:', error);
                 showNotice('Dit is geen geldig Route Planner-projectbestand.', 'error');
