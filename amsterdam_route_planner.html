@@ -1503,12 +1503,18 @@
             div.innerHTML = `<span class="song-handle left" title="Start aanpassen"></span><span class="song-label" title="${song.name}">${song.name}</span><span class="song-handle right" title="Lengte aanpassen"></span>`;
             
             let isDragging = false, startX = 0, originalStartDist = 0, originalEndDist = 0;
+            let originalTrimStart = 0, originalTrimEnd = song.duration || 0, distPerSecond = 1;
             const totalDist = Math.max(routeDist(state.boot), 1);
             const ensureDistancePosition = () => {
                 if (song.startDist === undefined || song.endDist === undefined) {
                     song.startDist = Math.max(0, (song.startTime || 0) / totalTime * totalDist);
                     song.endDist = Math.min(totalDist, ((song.startTime || 0) + (song.duration || 0)) / totalTime * totalDist);
                 }
+                // trimStart/trimEnd bakenen af welk deel van het oorspronkelijke audiobestand
+                // wordt afgespeeld. Zonder deze velden (oude projecten) is dat gewoon het hele
+                // bestand, zodat gedrag identiek blijft aan voor deze wijziging.
+                if (song.trimStart === undefined) song.trimStart = 0;
+                if (song.trimEnd === undefined) song.trimEnd = song.duration || 0;
             };
             div.addEventListener('pointerdown', (e) => {
                 isDragging = true;
@@ -1517,6 +1523,14 @@
                 ensureDistancePosition();
                 originalStartDist = song.startDist;
                 originalEndDist = song.endDist;
+                originalTrimStart = song.trimStart;
+                originalTrimEnd = song.trimEnd;
+                // Meters per seconde bij de huidige bootsnelheid: bepaalt hoeveel afstand
+                // overeenkomt met 1 seconde afgespeelde audio, zodat een ingekort/verlengd
+                // tijdlijnblok altijd exact overeenkomt met de werkelijk afgespeelde duur
+                // (en dus niet meer hoeft te haperen/versnellen om bij te blijven).
+                const boatSpeedNow = parseFloat(document.getElementById('boatSpeed').value) || 6;
+                distPerSecond = Math.max(0.0001, (boatSpeedNow * 1000) / 3600);
                 div.dataset.dragMode = e.target.closest('.song-handle.left') ? 'resize-left' :
                     e.target.closest('.song-handle.right') ? 'resize-right' : 'move';
                 div.setPointerCapture(e.pointerId);
@@ -1529,11 +1543,27 @@
                 let rect = container.getBoundingClientRect();
                 let deltaX = e.clientX - startX;
                 let deltaDist = (deltaX / rect.width) * totalDist;
-                const minLength = Math.max(1, totalDist / 1000);
+                const minTrimDuration = 0.5; // seconden
+                const minLength = minTrimDuration * distPerSecond;
                 if (div.dataset.dragMode === 'resize-left') {
-                    song.startDist = Math.max(0, Math.min(originalEndDist - minLength, originalStartDist + deltaDist));
+                    // Inkorten/verlengen aan het begin trimt het begin van het bestand
+                    // (trimStart) i.p.v. alleen de balk uit te rekken. Het eindpunt (endDist)
+                    // blijft vast staan als anker.
+                    const rawTrimStart = originalTrimStart + deltaDist / distPerSecond;
+                    const clampedTrimStart = Math.max(0, Math.min(originalTrimEnd - minTrimDuration, rawTrimStart));
+                    const actualDeltaDist = (clampedTrimStart - originalTrimStart) * distPerSecond;
+                    song.trimStart = clampedTrimStart;
+                    song.startDist = Math.max(0, Math.min(originalEndDist - minLength, originalStartDist + actualDeltaDist));
+                    song.endDist = originalEndDist;
                 } else if (div.dataset.dragMode === 'resize-right') {
-                    song.endDist = Math.max(originalStartDist + minLength, Math.min(totalDist, originalEndDist + deltaDist));
+                    // Inkorten/verlengen aan het eind trimt het eind van het bestand (trimEnd).
+                    // Het startpunt (startDist) blijft vast staan als anker.
+                    const rawTrimEnd = originalTrimEnd + deltaDist / distPerSecond;
+                    const clampedTrimEnd = Math.max(originalTrimStart + minTrimDuration, Math.min(song.duration || rawTrimEnd, rawTrimEnd));
+                    const actualDeltaDist = (clampedTrimEnd - originalTrimEnd) * distPerSecond;
+                    song.trimEnd = clampedTrimEnd;
+                    song.startDist = originalStartDist;
+                    song.endDist = Math.max(originalStartDist + minLength, Math.min(totalDist, originalEndDist + actualDeltaDist));
                 } else {
                     const length = originalEndDist - originalStartDist;
                     song.startDist = Math.max(0, Math.min(totalDist - length, originalStartDist + deltaDist));
@@ -2025,10 +2055,10 @@
                 startDist = Math.max(0, endDist - songDurationMeters);
             }
             
-            state.songs.push({ id: crypto.randomUUID(), name, duration: dur, startTime: 0, color, startDist, endDist });
+            state.songs.push({ id: crypto.randomUUID(), name, duration: dur, startTime: 0, color, startDist, endDist, trimStart: 0, trimEnd: dur });
         } else {
             // Geen route, gebruik time-based
-            state.songs.push({ id: crypto.randomUUID(), name, duration: dur, startTime: 0, color });
+            state.songs.push({ id: crypto.randomUUID(), name, duration: dur, startTime: 0, color, trimStart: 0, trimEnd: dur });
         }
         
         document.getElementById('songName').value = '';
@@ -2239,7 +2269,9 @@
                 endDist: endDist,
                 dataUrl: song.dataUrl,
                 duration: song.duration,
-                color: song.color
+                color: song.color,
+                trimStart: 0,
+                trimEnd: song.duration
             });
             
             draggedSongId = null;
@@ -2321,7 +2353,13 @@
             if (!audioUrl) return;
             const segmentLength = Math.max(0.001, song.endDist - song.startDist);
             const progressRatio = Math.min(1, Math.max(0, (currentBoatDist - song.startDist) / segmentLength));
-            const expectedTime = progressRatio * song.duration;
+            // trimStart/trimEnd bakenen af welk deel van het bestand hoort bij dit blok
+            // (aangepast door de DAW-achtige lengte-editor op de tijdlijn). Zonder deze velden
+            // (oude projecten) valt dit terug op het hele bestand, zoals voorheen.
+            const trimStart = song.trimStart !== undefined ? song.trimStart : 0;
+            const trimEnd = song.trimEnd !== undefined ? song.trimEnd : song.duration;
+            const effectiveDuration = Math.max(0.001, trimEnd - trimStart);
+            const expectedTime = trimStart + progressRatio * effectiveDuration;
             let audio = activeAudioPlayers.get(song.id);
             if (!audio) {
                 audio = new Audio(audioUrl);
@@ -2350,7 +2388,7 @@
             // Bij hoge snelheden verspringt expectedTime sneller tussen frames; een te strak
             // drempel zorgt voor constant her-seeken (en dus haperende/stilvallende audio).
             const syncThreshold = Math.max(0.5, safeRate * 0.25);
-            if (Math.abs(audio.currentTime - expectedTime) > syncThreshold) audio.currentTime = Math.max(0, Math.min(expectedTime, song.duration - 0.1));
+            if (Math.abs(audio.currentTime - expectedTime) > syncThreshold) audio.currentTime = Math.max(trimStart, Math.min(expectedTime, trimEnd - 0.05));
             if (audio.paused || audio.ended) audio.play().catch(e => console.warn('Audio play blocked:', e));
         });
         const first = targetSongs[0];
