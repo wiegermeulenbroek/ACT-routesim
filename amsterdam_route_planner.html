@@ -18,6 +18,10 @@
         .timeline-thumb:hover { transform: translate(-50%, -50%) scale(1.1); }
         .timeline-thumb:active { cursor: grabbing; transform: translate(-50%, -50%) scale(0.95); }
         .song-block { position: absolute; top: 0; height: 100%; background: rgba(139, 92, 246, 0.35); border-left: 3px solid #7c3aed; border-right: 3px solid #7c3aed; cursor: grab; display: flex; align-items: center; justify-content: center; font-size: 11px; color: #5b21b6; font-weight: 600; overflow: hidden; white-space: nowrap; border-radius: 4px; transition: background 0.15s; }
+        .song-block .song-label { cursor: grab; overflow: hidden; text-overflow: ellipsis; padding: 0 8px; width: 100%; text-align: center; }
+        .song-block .song-handle { position: absolute; top: 0; bottom: 0; width: 8px; cursor: ew-resize; z-index: 2; background: rgba(124, 58, 237, 0.25); }
+        .song-block .song-handle.left { left: 0; }
+        .song-block .song-handle.right { right: 0; }
         .song-block:hover { background: rgba(139, 92, 246, 0.55); }
         .song-block:active { cursor: grabbing; }
         .song-block.dragging { opacity: 0.8; transform: scale(1.02); z-index: 100; box-shadow: 0 4px 12px rgba(124, 58, 237, 0.4); }
@@ -313,6 +317,9 @@
             triggerMode: false,
             pendingTriggerActorId: null,
             pendingTriggerSegmentIndex: null,
+            pendingSplitTrigger: null,
+            splitAction: null,
+            pendingSplitId: null,
             boot: [],
             actors: [],
             songs: [],
@@ -328,6 +335,26 @@
             isMuted: false,
             musicListCollapsed: false
         };
+
+        function normalizeActor(actor) {
+            const normalized = {
+                ...actor,
+                points: Array.isArray(actor.points) ? actor.points : [],
+                segments: Array.isArray(actor.segments) ? actor.segments : []
+            };
+            normalized.splits = (Array.isArray(actor.splits) ? actor.splits : []).map(split => ({
+                id: split.id || crypto.randomUUID(),
+                name: split.name || 'Duo split',
+                startDist: Number.isFinite(Number(split.startDist)) ? Number(split.startDist) : 0,
+                mergeDist: Number.isFinite(Number(split.mergeDist)) ? Number(split.mergeDist) : 0,
+                startTime: Number.isFinite(Number(split.startTime)) ? Number(split.startTime) : null,
+                mergeTime: Number.isFinite(Number(split.mergeTime)) ? Number(split.mergeTime) : null,
+                color: split.color || '#0f766e',
+                points: Array.isArray(split.points) ? split.points : [],
+                segments: Array.isArray(split.segments) ? split.segments : []
+            }));
+            return normalized;
+        }
 
         let hoveredActorSegment = null;
         let pinnedActorSegment = null;
@@ -389,7 +416,7 @@
     function getEditableSnapshot() {
         return {
             boot: state.boot.map(p => [p.lat, p.lng]),
-            actors: state.actors.map(a => ({ ...a, points: a.points.map(p => [p.lat, p.lng]), segments: a.segments.map(segment => ({ ...segment })) })),
+            actors: state.actors.map(a => ({ ...a, points: a.points.map(p => [p.lat, p.lng]), segments: a.segments.map(segment => ({ ...segment })), splits: (a.splits || []).map(split => ({ ...split, points: (split.points || []).map(p => [p.lat, p.lng]), segments: (split.segments || []).map(segment => ({ ...segment })) })) })),
             songs: state.songs.map(song => ({ ...song })),
             uploadedMusic: (state.uploadedMusic || []).map(file => ({ ...file }))
         };
@@ -397,7 +424,12 @@
 
     function restoreEditableSnapshot(snapshot) {
         state.boot = (snapshot.boot || []).map(p => L.latLng(p[0], p[1]));
-        state.actors = (snapshot.actors || []).map(a => ({ ...a, points: (a.points || []).map(p => L.latLng(p[0], p[1])), segments: (a.segments || []).map(segment => ({ ...segment })) }));
+        state.actors = (snapshot.actors || []).map(a => {
+            const actor = normalizeActor(a);
+            actor.points = actor.points.map(p => L.latLng(p[0], p[1]));
+            actor.splits = actor.splits.map(split => ({ ...split, points: split.points.map(p => L.latLng(p[0], p[1])), segments: split.segments.map(segment => ({ ...segment })) }));
+            return actor;
+        });
         state.songs = (snapshot.songs || []).map(song => ({ ...song }));
         state.uploadedMusic = (snapshot.uploadedMusic || []).map(file => ({ ...file }));
     }
@@ -524,7 +556,12 @@
             actors: state.actors.map(a => ({
                 ...a,
                 points: a.points.map(p => [p.lat, p.lng]),
-                segments: (a.segments || []).map(segment => ({ ...segment }))
+                segments: (a.segments || []).map(segment => ({ ...segment })),
+                splits: (a.splits || []).map(split => ({
+                    ...split,
+                    points: (split.points || []).map(p => [p.lat, p.lng]),
+                    segments: (split.segments || []).map(segment => ({ ...segment }))
+                }))
             })),
             songs: state.songs.map(song => ({ ...song })),
             uploadedMusic: (state.uploadedMusic || []).map(file => ({ ...file })),
@@ -553,7 +590,8 @@
                 actors: data.actors.map(actor => ({
                     ...actor,
                     points: Array.isArray(actor.points) ? actor.points : [],
-                    segments: Array.isArray(actor.segments) ? actor.segments : []
+                    segments: Array.isArray(actor.segments) ? actor.segments : [],
+                    splits: Array.isArray(actor.splits) ? actor.splits : []
                 })),
                 songs: data.songs,
                 uploadedMusic: data.uploadedMusic,
@@ -601,9 +639,10 @@
                 const importedData = normalized.data;
                 state.boot = importedData.boot.map(point => L.latLng(point[0], point[1]));
                 state.actors = importedData.actors.map(actor => ({
-                    ...actor,
+                    ...normalizeActor(actor),
                     points: actor.points.map(point => L.latLng(point[0], point[1])),
-                    segments: actor.segments.map(segment => ({ ...segment }))
+                    segments: actor.segments.map(segment => ({ ...segment })),
+                    splits: (actor.splits || []).map(split => ({ ...split, points: (split.points || []).map(point => L.latLng(point[0], point[1])), segments: (split.segments || []).map(segment => ({ ...segment })) }))
                 }));
                 state.songs = importedData.songs.map(song => ({ ...song }));
                 state.uploadedMusic = importedData.uploadedMusic.map(file => ({ ...file }));
@@ -705,7 +744,12 @@
         localStorage.setItem(CURRENT_PROJECT_KEY, projectId);
         const data = project.data || {};
         state.boot = (data.boot || []).map(p => L.latLng(p[0], p[1]));
-        state.actors = (data.actors || []).map(a => ({ ...a, points: (a.points || []).map(p => L.latLng(p[0], p[1])), segments: a.segments || [] }));
+        state.actors = (data.actors || []).map(a => {
+            const actor = normalizeActor(a);
+            actor.points = actor.points.map(p => L.latLng(p[0], p[1]));
+            actor.splits = actor.splits.map(split => ({ ...split, points: split.points.map(p => L.latLng(p[0], p[1])), segments: split.segments.map(segment => ({ ...segment })) }));
+            return actor;
+        });
         state.songs = data.songs || [];
         state.uploadedMusic = data.uploadedMusic || [];
         state.selectedActorId = null;
@@ -965,6 +1009,108 @@
         return schedule[schedule.length - 1].point;
     }
 
+    function getActorTimeAtDistance(actor, targetDistance) {
+        const schedule = getActorSchedule(actor);
+        if (!schedule.length) return 0;
+        let remaining = Math.max(0, Number(targetDistance) || 0);
+        for (let i = 1; i < actor.points.length; i++) {
+            const segmentDistance = dist(actor.points[i - 1], actor.points[i]);
+            if (remaining <= segmentDistance) {
+                const start = schedule[i - 1];
+                const end = schedule[i];
+                const travelTime = end.time - start.endWait;
+                return start.endWait + (segmentDistance ? remaining / segmentDistance : 0) * travelTime;
+            }
+            remaining -= segmentDistance;
+        }
+        return schedule[schedule.length - 1].time;
+    }
+
+    function getSplitRouteSchedule(split, actor, startPoint, startTime = 0) {
+        const mergePoint = pointAtDistance(actor.points, Number(split.mergeDist) || 0);
+        const points = [startPoint].concat(split.points || []);
+        if (mergePoint && (!points.length || points[points.length - 1] !== mergePoint)) points.push(mergePoint);
+        if (points.length < 2) return [{ time: 0, point: startPoint, endWait: 0 }];
+        const getWaitTime = (segment, elapsedTime) => {
+            if (Number(segment.waitTime) > 0) return Number(segment.waitTime);
+            if (!segment.syncToBoat && Number(segment.boatTriggerDist) > 0) {
+                const boatSpeed = parseFloat(document.getElementById('boatSpeed').value) || 6;
+                const triggerTime = (Number(segment.boatTriggerDist) / 1000) / boatSpeed * 3600;
+                return Math.max(0, triggerTime - (startTime + elapsedTime));
+            }
+            return 0;
+        };
+        let current = getWaitTime(split.segments[0] || {}, 0);
+        let schedule = [{ time: 0, point: points[0], endWait: current }];
+        points.slice(1).forEach((point, index) => {
+            const segment = split.segments[index] || {};
+            const travelTime = (dist(points[index], point) / 1000) / (segment.speed || actor.defaultSpeed || 5) * 3600;
+            const arrivalTime = current + travelTime;
+            const nextSegment = split.segments[index + 1] || {};
+            const endWait = arrivalTime + getWaitTime(nextSegment, arrivalTime);
+            schedule.push({ time: arrivalTime, point, endWait });
+            current = endWait;
+        });
+        return schedule;
+    }
+
+    function getActorSplitState(actor, time) {
+        const split = (actor.splits || []).slice().sort((a, b) => (a.startDist || 0) - (b.startDist || 0))
+            .find(item => actor.points.length > 1 && (item.mergeDist || 0) > (item.startDist || 0));
+        if (!split) return { primary: getActorPositionAtTime(actor, time), secondary: null };
+        const mainSchedule = getActorSchedule(actor);
+        const totalDist = routeDist(actor.points);
+        const startDist = Math.max(0, Math.min(totalDist, Number(split.startDist) || 0));
+        const mergeDist = Math.max(startDist, Math.min(totalDist, Number(split.mergeDist) || 0));
+        const mainTotal = mainSchedule[mainSchedule.length - 1]?.time || 0;
+        const startTime = split.startTime !== null && split.startTime !== undefined && Number.isFinite(Number(split.startTime)) ? Number(split.startTime) :
+            getActorTimeAtDistance(actor, startDist);
+        const mergeTime = split.mergeTime !== null && split.mergeTime !== undefined && Number.isFinite(Number(split.mergeTime)) ? Number(split.mergeTime) :
+            getActorTimeAtDistance(actor, mergeDist);
+        const startPoint = pointAtDistance(actor.points, startDist);
+        const mergePoint = pointAtDistance(actor.points, mergeDist);
+        const alternate = getSplitRouteSchedule(split, actor, startPoint);
+        const alternateArrival = startTime + (alternate[alternate.length - 1]?.time || 0);
+        const joinTime = Math.max(mergeTime, alternateArrival);
+        if (time < startTime) return { primary: getActorPositionAtTime(actor, time), secondary: null };
+        if (time < joinTime) {
+            const primary = time < mergeTime ? getActorPositionAtTime(actor, time) : mergePoint;
+            const elapsed = Math.max(0, time - startTime);
+            let secondary = alternate[alternate.length - 1].point;
+            if (elapsed <= alternate[alternate.length - 1].time) {
+                for (let i = 0; i < alternate.length - 1; i++) {
+                    if (elapsed <= alternate[i + 1].time) {
+                        const ratio = (elapsed - alternate[i].time) / (alternate[i + 1].time - alternate[i].time || 1);
+                        secondary = L.latLng(
+                            alternate[i].point.lat + (alternate[i + 1].point.lat - alternate[i].point.lat) * ratio,
+                            alternate[i].point.lng + (alternate[i + 1].point.lng - alternate[i].point.lng) * ratio
+                        );
+                        break;
+                    }
+                }
+            }
+            return { primary, secondary, splitId: split.id };
+        }
+        const shiftedMainTime = mergeTime + (time - joinTime);
+        return { primary: getActorPositionAtTime(actor, shiftedMainTime), secondary: null };
+    }
+
+    function getActorSimulationEndTime(actor) {
+        const base = getActorSchedule(actor).slice(-1)[0]?.endWait || 0;
+        return (actor.splits || []).reduce((end, split) => {
+            if (actor.points.length < 2 || (split.mergeDist || 0) <= (split.startDist || 0)) return end;
+            const total = routeDist(actor.points);
+            const start = Math.max(0, Math.min(total, Number(split.startDist) || 0));
+            const merge = Math.max(start, Math.min(total, Number(split.mergeDist) || 0));
+            const startTime = split.startTime !== null && split.startTime !== undefined && Number.isFinite(Number(split.startTime)) ? Number(split.startTime) : getActorTimeAtDistance(actor, start);
+            const mergeTime = split.mergeTime !== null && split.mergeTime !== undefined && Number.isFinite(Number(split.mergeTime)) ? Number(split.mergeTime) : getActorTimeAtDistance(actor, merge);
+            const startPoint = pointAtDistance(actor.points, start);
+            const alt = getSplitRouteSchedule(split, actor, startPoint);
+            const join = Math.max(mergeTime, startTime + (alt[alt.length - 1]?.time || 0));
+            return Math.max(end, base + Math.max(0, join - mergeTime));
+        }, base);
+    }
+
     function getActorIcon(type, color) {
         let svg = '';
         if (type === 'walk') {
@@ -1090,6 +1236,16 @@
                     });
                 });
             }
+            (actor.splits || []).forEach(split => {
+                if (actor.points.length < 2 || (split.mergeDist || 0) <= (split.startDist || 0)) return;
+                const start = pointAtDistance(actor.points, Number(split.startDist) || 0);
+                const alternatePoints = [start].concat(split.points);
+                const merge = pointAtDistance(actor.points, Number(split.mergeDist) || 0);
+                if (merge) alternatePoints.push(merge);
+                if (alternatePoints.length > 1) {
+                    L.polyline(alternatePoints, { color: split.color || '#0f766e', weight: 4, dashArray: '3, 7', opacity: 0.9 }).addTo(actorLayer);
+                }
+            });
         });
 
         if (state.boot.length > 1 && state.songs.length > 0) {
@@ -1202,6 +1358,34 @@
                         }
                     }
                 });
+                (actor.splits || []).forEach(split => {
+                    (split.segments || []).forEach((seg, segIndex) => {
+                        if (seg.syncToBoat || !(Number(seg.boatTriggerDist) > 0)) return;
+                        const triggerPoint = pointAtDistance(state.boot, Number(seg.boatTriggerDist));
+                        if (!triggerPoint) return;
+                        const triggerMarker = L.marker(triggerPoint, {
+                            icon: L.divIcon({
+                                className: 'trigger-marker',
+                                html: `<div style="width:0;height:0;border-left:8px solid transparent;border-right:8px solid transparent;border-bottom:14px solid ${split.color || '#0f766e'};filter:drop-shadow(0 2px 4px rgba(0,0,0,.3));"></div>`,
+                                iconSize: [16, 14],
+                                iconAnchor: [8, 7]
+                            }),
+                            zIndexOffset: 2000
+                        }).addTo(actorLayer).bindTooltip(`${actor.name} - ${split.name} - Trigger`, {
+                            permanent: false, direction: 'top', className: 'bg-white px-2 py-1 text-xs font-bold rounded border-2 border-indigo-400 shadow-md'
+                        });
+                        triggerMarker.on('contextmenu', event => {
+                            L.DomEvent.stopPropagation(event);
+                            if (confirm(`Trigger verwijderen voor ${actor.name} (${split.name})?`)) {
+                                saveState();
+                                split.segments[segIndex].boatTriggerDist = 0;
+                                fullRedraw();
+                                renderActorEditor();
+                                autoSave();
+                            }
+                        });
+                    });
+                });
             });
         }
 
@@ -1267,7 +1451,7 @@
     }
 
     function updateTimeline() {
-        let totalTime = Math.max(boatTime(), ...state.actors.map(a => getActorSchedule(a).slice(-1)[0]?.endWait || 0), 1);
+        let totalTime = Math.max(boatTime(), ...state.actors.map(getActorSimulationEndTime), 1);
         let pct = (state.simTime / totalTime) * 100;
         document.getElementById('timelineProgress').style.width = pct + '%';
         document.getElementById('timelineThumb').style.left = pct + '%';
@@ -1298,13 +1482,24 @@
             div.className = 'song-block pointer-events-auto';
             div.style.left = left + '%';
             div.style.width = Math.max(width, 3) + '%';
-            div.textContent = song.name;
+            div.innerHTML = `<span class="song-handle left" title="Start aanpassen"></span><span class="song-label" title="${song.name}">${song.name}</span><span class="song-handle right" title="Lengte aanpassen"></span>`;
             
-            let isDragging = false, startX = 0, originalStart = 0;
+            let isDragging = false, startX = 0, originalStartDist = 0, originalEndDist = 0;
+            const totalDist = Math.max(routeDist(state.boot), 1);
+            const ensureDistancePosition = () => {
+                if (song.startDist === undefined || song.endDist === undefined) {
+                    song.startDist = Math.max(0, (song.startTime || 0) / totalTime * totalDist);
+                    song.endDist = Math.min(totalDist, ((song.startTime || 0) + (song.duration || 0)) / totalTime * totalDist);
+                }
+            };
             div.addEventListener('pointerdown', (e) => {
                 isDragging = true;
                 startX = e.clientX;
-                originalStart = song.startTime;
+                ensureDistancePosition();
+                originalStartDist = song.startDist;
+                originalEndDist = song.endDist;
+                div.dataset.dragMode = e.target.closest('.song-handle.left') ? 'resize-left' :
+                    e.target.closest('.song-handle.right') ? 'resize-right' : 'move';
                 div.setPointerCapture(e.pointerId);
                 div.classList.add('dragging');
                 e.stopPropagation();
@@ -1314,21 +1509,36 @@
                 if (!isDragging) return;
                 let rect = container.getBoundingClientRect();
                 let deltaX = e.clientX - startX;
-                let deltaPct = (deltaX / rect.width) * 100;
-                let newStartPct = (originalStart / totalTime) * 100 + deltaPct;
-                song.startTime = Math.max(0, Math.min(totalTime - song.duration, (newStartPct / 100) * totalTime));
-                fullRedraw();
+                let deltaDist = (deltaX / rect.width) * totalDist;
+                const minLength = Math.max(1, totalDist / 1000);
+                if (div.dataset.dragMode === 'resize-left') {
+                    song.startDist = Math.max(0, Math.min(originalEndDist - minLength, originalStartDist + deltaDist));
+                } else if (div.dataset.dragMode === 'resize-right') {
+                    song.endDist = Math.max(originalStartDist + minLength, Math.min(totalDist, originalEndDist + deltaDist));
+                } else {
+                    const length = originalEndDist - originalStartDist;
+                    song.startDist = Math.max(0, Math.min(totalDist - length, originalStartDist + deltaDist));
+                    song.endDist = song.startDist + length;
+                }
+                const currentLeft = song.startDist / totalDist * 100;
+                const currentWidth = (song.endDist - song.startDist) / totalDist * 100;
+                div.style.left = `${currentLeft}%`;
+                div.style.width = `${Math.max(currentWidth, 3)}%`;
             });
             div.addEventListener('pointerup', () => {
                 if (isDragging) {
                     isDragging = false;
                     div.classList.remove('dragging');
+                    delete div.dataset.dragMode;
+                    fullRedraw();
+                    updateTimeline();
                     autoSave();
                 }
             });
             div.addEventListener('pointercancel', () => {
                 isDragging = false;
                 div.classList.remove('dragging');
+                delete div.dataset.dragMode;
             });
             div.addEventListener('dblclick', () => {
                 saveState();
@@ -1357,7 +1567,7 @@
         let rect = document.getElementById('timelineTrack').getBoundingClientRect();
         let pct = (e.clientX - rect.left) / rect.width;
         pct = Math.max(0, Math.min(1, pct));
-        let totalTime = Math.max(boatTime(), ...state.actors.map(a => getActorSchedule(a).slice(-1)[0]?.endWait || 0), 1);
+        let totalTime = Math.max(boatTime(), ...state.actors.map(getActorSimulationEndTime), 1);
         state.simTime = pct * totalTime;
         updateSimulationMarkers();
         updateTimeline();
@@ -1383,7 +1593,8 @@
         
         state.actors.forEach(actor => {
             if (actor.points.length > 1) {
-                let pos = getActorPositionAtTime(actor, state.simTime);
+                const splitState = getActorSplitState(actor, state.simTime);
+                let pos = splitState.primary;
                 if (pos) {
                     let currentType = actor.defaultType || 'walk';
                     let schedule = getActorSchedule(actor);
@@ -1396,6 +1607,24 @@
                     }
                     L.marker(pos, { icon: getActorIcon(currentType, actor.color) }).addTo(simLayer);
                 }
+                if (splitState.secondary) {
+                    let splitType = actor.defaultType || 'walk';
+                    const split = (actor.splits || []).find(item => item.id === splitState.splitId);
+                    if (split && split.segments?.length) {
+                        const splitSchedule = getSplitRouteSchedule(split, actor, pointAtDistance(actor.points, Number(split.startDist) || 0));
+                        const splitElapsed = state.simTime - (split.startTime !== null && split.startTime !== undefined && Number.isFinite(Number(split.startTime))
+                            ? Number(split.startTime)
+                            : getActorTimeAtDistance(actor, Number(split.startDist) || 0));
+                        for (let i = 0; i < splitSchedule.length - 1; i++) {
+                            if (splitElapsed >= splitSchedule[i].endWait && splitElapsed <= splitSchedule[i + 1].time) {
+                                splitType = split.segments[i]?.type || splitType;
+                                break;
+                            }
+                        }
+                    }
+                    L.marker(splitState.secondary, { icon: getActorIcon(splitType, split?.color || '#0f766e') }).addTo(simLayer)
+                        .bindTooltip(`${actor.name} · persoon 2`, { direction: 'top', offset: [0, -12] });
+                }
             }
         });
     }
@@ -1404,6 +1633,7 @@
         state.triggerMode = false;
         state.pendingTriggerActorId = null;
         state.pendingTriggerSegmentIndex = null;
+        state.splitAction = null;
         map.getContainer().style.cursor = '';
         
         if (state.drawType === type) {
@@ -1438,6 +1668,7 @@
             map.getContainer().style.cursor = '';
             updateDrawButtonStyles();
         }
+        state.splitAction = null;
         updateUI();
     }
 
@@ -1502,6 +1733,57 @@
 
     
     map.on('click', (e) => {
+        if (state.splitAction) {
+            const actor = state.actors.find(item => item.id === state.splitAction.actorId);
+            const split = actor?.splits?.find(item => item.id === state.splitAction.splitId);
+            if (actor && split && actor.points.length > 1) {
+                saveState();
+                const distance = findDistanceAlongRoute(actor.points, e.latlng);
+                if (state.splitAction.kind === 'start') split.startDist = distance;
+                if (state.splitAction.kind === 'merge') split.mergeDist = Math.max(split.startDist || 0, distance);
+                state.splitAction = null;
+                state.drawType = null;
+                state.drawing = false;
+                map.getContainer().style.cursor = '';
+                fullRedraw();
+                autoSave();
+            }
+            return;
+        }
+        if (state.pendingSplitTrigger) {
+            const pending = state.pendingSplitTrigger;
+            const actor = state.actors.find(item => item.id === pending.actorId);
+            const split = actor?.splits?.find(item => item.id === pending.splitId);
+            if (actor && split) {
+                saveState();
+                while (split.segments.length <= pending.segmentIndex) {
+                    split.segments.push({ speed: actor.defaultSpeed || 5, type: actor.defaultType || 'walk', waitTime: 0 });
+                }
+                split.segments[pending.segmentIndex].boatTriggerDist = calculateDistanceAlongRoute(state.boot, e.latlng);
+                split.segments[pending.segmentIndex].syncToBoat = false;
+                split.segments[pending.segmentIndex].waitTime = 0;
+                state.pendingSplitTrigger = null;
+                map.dragging.enable();
+                map.getContainer().style.cursor = '';
+                fullRedraw();
+                updateUI(true);
+                autoSave();
+            }
+            return;
+        }
+        if (state.drawType === 'split-alt') {
+            const actor = state.actors.find(item => item.id === state.selectedActorId);
+            const split = actor?.splits?.find(item => item.id === state.pendingSplitId);
+            if (split) {
+                saveState();
+                split.points.push(e.latlng);
+                const previous = split.segments[split.segments.length - 1] || { speed: actor.defaultSpeed || 5, type: actor.defaultType || 'walk' };
+                split.segments.push({ ...previous });
+                fullRedraw();
+                autoSave();
+            }
+            return;
+        }
         // Trigger plaatsen voor actor route segmenten (vanuit het menu)
         if (state.triggerMode && state.pendingTriggerActorId && state.pendingTriggerSegmentIndex !== null) {
             let actor = state.actors.find(a => a.id === state.pendingTriggerActorId);
@@ -1592,7 +1874,7 @@
         if (!confirm('Weet je zeker dat je alle routes in dit project wilt wissen?')) return;
         saveState();
         state.boot = [];
-        state.actors.forEach(a => { a.points = []; a.segments = []; });
+        state.actors.forEach(a => { a.points = []; a.segments = []; a.splits = []; });
         fullRedraw();
         autoSave();
     }
@@ -1720,7 +2002,8 @@
             defaultType: 'walk',
             defaultSpeed: 5,
             points: [],
-            segments: []
+            segments: [],
+            splits: []
         };
         state.actors.push(newActor);
         state.selectedActorId = newActor.id;
@@ -1884,6 +2167,7 @@
     setTimeout(setupMapDragDrop, 100);
 
     // Global audio state management
+    const activeAudioPlayers = new Map();
     let activeAudioElement = null;
     let activeSongId = null;
     let lastKnownBoatDist = 0;
@@ -1891,12 +2175,13 @@
     let boatDistWhenStarted = 0; // Bootpositie toen we startten met afspelen
 
     function stopAllAudio() {
-        if (activeAudioElement) {
-            activeAudioElement.pause();
-            activeAudioElement.currentTime = 0;
-            activeAudioElement.remove();
-            activeAudioElement = null;
-        }
+        activeAudioPlayers.forEach(audio => {
+            audio.pause();
+            audio.currentTime = 0;
+            audio.remove();
+        });
+        activeAudioPlayers.clear();
+        activeAudioElement = null;
         activeSongId = null;
         lastKnownBoatDist = 0;
         audioOffsetInSong = 0;
@@ -1904,37 +2189,13 @@
     }
 
     function pauseAudio() {
-        if (activeAudioElement && !activeAudioElement.paused) {
-            // Sla de huidige positie op t.o.v. de bootpositie
-            audioOffsetInSong = activeAudioElement.currentTime;
-            boatDistWhenStarted = lastKnownBoatDist;
-            activeAudioElement.pause();
-        }
+        activeAudioPlayers.forEach(audio => audio.pause());
+        audioOffsetInSong = 0;
+        boatDistWhenStarted = lastKnownBoatDist;
     }
 
     function resumeAudio() {
-        if (activeAudioElement && activeAudioElement.paused && activeSongId) {
-            // Zoek het nummer opnieuw op
-            const song = state.songs.find(s => s.id === activeSongId);
-            if (song && song.startDist !== undefined && song.endDist !== undefined) {
-                const totalDist = routeDist(state.boot);
-                const boatSpeed = parseFloat(document.getElementById('boatSpeed').value) || 6;
-                const totalTime = totalDist / (boatSpeed * 1000 / 3600);
-                
-                if (totalTime > 0) {
-                    const currentBoatDist = (state.simTime / totalTime) * totalDist;
-                    
-                    // Bereken waar we moeten zijn in het nummer gebaseerd op huidige bootpositie
-                    const segmentLength = song.endDist - song.startDist;
-                    const progressInSegment = Math.max(0, currentBoatDist - song.startDist);
-                    const progressRatio = Math.min(1, Math.max(0, progressInSegment / segmentLength));
-                    const expectedTime = progressRatio * song.duration;
-                    
-                    activeAudioElement.currentTime = expectedTime;
-                    activeAudioElement.play().catch(e => console.log('Audio resume blocked:', e));
-                }
-            }
-        }
+        playUploadedMusic();
     }
 
     function playUploadedMusic() {
@@ -1950,85 +2211,54 @@
         const currentBoatDist = (state.simTime / totalTime) * totalDist;
         lastKnownBoatDist = currentBoatDist;
         
-        // Find which song segment should be playing based on boat position
-        let targetSong = null;
-        let targetFile = null;
-        
-        for (let song of state.songs) {
-            // Check if this song has distance-based positioning (from drag & drop)
-            if (song.startDist !== undefined && song.endDist !== undefined) {
-                // Check if boat is within this song's segment (met kleine marge)
-                const margin = 5; // 5 meter marge
-                if (currentBoatDist >= song.startDist - margin && currentBoatDist < song.endDist + margin) {
-                    targetSong = song;
-                    targetFile = song.fileId ? state.uploadedMusic.find(f => f.id === song.fileId) : null;
-                    break;
-                }
+        const targetSongs = state.songs.filter(song =>
+            song.startDist !== undefined && song.endDist !== undefined &&
+            currentBoatDist >= song.startDist - 5 && currentBoatDist < song.endDist + 5
+        );
+        const targetIds = new Set(targetSongs.map(song => song.id));
+        activeAudioPlayers.forEach((audio, songId) => {
+            if (!targetIds.has(songId)) {
+                audio.pause();
+                audio.currentTime = 0;
+                audio.remove();
+                activeAudioPlayers.delete(songId);
             }
-        }
-        
-        // If no song found, stop any playing audio
-        if (!targetSong) {
-            stopAllAudio();
-            return;
-        }
-        
-        // Bereken waar we moeten zijn in het nummer
-        const segmentLength = targetSong.endDist - targetSong.startDist;
-        const progressInSegment = Math.max(0, currentBoatDist - targetSong.startDist);
-        const progressRatio = Math.min(1, Math.max(0, progressInSegment / segmentLength));
-        const expectedTime = progressRatio * targetSong.duration;
-        
-        // If we're already playing the correct song
-        if (activeAudioElement && activeSongId === targetSong.id) {
-            // Check if audio needs to be restarted (was paused or ended)
-            if (activeAudioElement.paused || activeAudioElement.ended) {
-                activeAudioElement.currentTime = expectedTime;
-                activeAudioElement.play().catch(e => console.log('Audio play blocked:', e));
-            }
-            // Laat het nummer gewoon spelen - geen continue herpositionering behalve bij grote afwijkingen
-            const timeDiff = Math.abs(activeAudioElement.currentTime - expectedTime);
-            if (timeDiff > 0.5) {
-                // Grote afwijking, corrigeer
-                activeAudioElement.currentTime = expectedTime;
-            }
-            return;
-        }
-        
-        // We need to switch to a new song or start playback
-        stopAllAudio();
-        
-        const audioUrl = targetFile ? targetFile.dataUrl : (targetSong.dataUrl || targetSong.url);
-        
-        if (!audioUrl) return;
-        
-        const audio = new Audio(audioUrl);
-        audio.classList.add('uploaded-audio');
-        
-        // Start positie in het nummer
-        audio.currentTime = Math.max(0, Math.min(expectedTime, targetSong.duration - 0.1));
-        
-        // IMPORTANT: Match playback speed to simulation speed, but preserve natural pitch
-        const simSpeed = parseFloat(document.getElementById('simSpeed').value) || 1;
-        audio.preservesPitch = true;
-        audio.mozPreservesPitch = true;
-        audio.webkitPreservesPitch = true;
-        audio.playbackRate = simSpeed; // Speed up music to match simulation
-        
-        // Apply mute state
-        audio.muted = state.isMuted;
-        
-        activeAudioElement = audio;
-        activeSongId = targetSong.id;
-        audioOffsetInSong = expectedTime;
-        boatDistWhenStarted = currentBoatDist;
-        audio.play().catch(e => console.warn('Audio play blocked until the next user interaction:', e));
-        
-        // Handle audio ending naturally
-        audio.addEventListener('ended', () => {
+        });
+        if (targetSongs.length === 0) {
             activeAudioElement = null;
             activeSongId = null;
+            return;
+        }
+        const simSpeed = Math.max(0.1, parseFloat(document.getElementById('simSpeed').value) || 1);
+        targetSongs.forEach(song => {
+            const targetFile = song.fileId ? state.uploadedMusic.find(file => file.id === song.fileId) : null;
+            const audioUrl = targetFile ? targetFile.dataUrl : (song.dataUrl || song.url);
+            if (!audioUrl) return;
+            const segmentLength = Math.max(0.001, song.endDist - song.startDist);
+            const progressRatio = Math.min(1, Math.max(0, (currentBoatDist - song.startDist) / segmentLength));
+            const expectedTime = progressRatio * song.duration;
+            let audio = activeAudioPlayers.get(song.id);
+            if (!audio) {
+                audio = new Audio(audioUrl);
+                audio.classList.add('uploaded-audio');
+                audio.preservesPitch = true;
+                audio.mozPreservesPitch = true;
+                audio.webkitPreservesPitch = true;
+                audio.muted = state.isMuted;
+                activeAudioPlayers.set(song.id, audio);
+                audio.addEventListener('ended', () => {
+                    if (activeAudioPlayers.get(song.id) === audio) activeAudioPlayers.delete(song.id);
+                });
+            }
+            audio.defaultPlaybackRate = simSpeed;
+            audio.playbackRate = simSpeed;
+            if (Math.abs(audio.currentTime - expectedTime) > 0.5) audio.currentTime = Math.max(0, Math.min(expectedTime, song.duration - 0.1));
+            if (audio.paused || audio.ended) audio.play().catch(e => console.warn('Audio play blocked:', e));
         });
+        const first = targetSongs[0];
+        activeAudioElement = activeAudioPlayers.get(first.id) || null;
+        activeSongId = first.id;
+        boatDistWhenStarted = currentBoatDist;
     }
 
     function renderActorList() {
@@ -2051,7 +2281,7 @@
                         <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
                     </button>
                 </div>
-                <div class="text-xs text-slate-500 mt-1">${a.points.length} punten · ${formatTime(getActorSchedule(a).slice(-1)[0]?.endWait || 0)}</div>
+                <div class="text-xs text-slate-500 mt-1">${a.points.length} punten · ${formatTime(getActorSimulationEndTime(a))}${(a.splits || []).length ? ` · ${(a.splits || []).length} split` : ''}</div>
             </div>
         `).join('');
     }
@@ -2098,6 +2328,131 @@
         saveState();
         actor.color = event.target.value;
         fullRedraw();
+        updateUI(true);
+        autoSave();
+    }
+
+    function addActorSplit(actorId) {
+        const actor = state.actors.find(item => item.id === actorId);
+        if (!actor || actor.points.length < 2) {
+            alert('Teken eerst een hoofdroute voor deze acteur.');
+            return;
+        }
+        saveState();
+        const total = routeDist(actor.points);
+        const split = {
+            id: crypto.randomUUID(), name: `Split ${(actor.splits || []).length + 1}`,
+            startDist: null, mergeDist: null, startTime: null, mergeTime: null, color: '#0f766e',
+            points: [], segments: []
+        };
+        actor.splits = actor.splits || [];
+        actor.splits.push(split);
+        state.selectedActorId = actorId;
+        fullRedraw();
+        autoSave();
+    }
+
+    function removeActorSplit(actorId, splitId) {
+        const actor = state.actors.find(item => item.id === actorId);
+        if (!actor) return;
+        saveState();
+        actor.splits = (actor.splits || []).filter(split => split.id !== splitId);
+        if (state.pendingSplitId === splitId) state.pendingSplitId = null;
+        fullRedraw();
+        autoSave();
+    }
+
+    function setSplitPoint(actorId, splitId, kind) {
+        state.triggerMode = false;
+        state.pendingTriggerActorId = null;
+        state.pendingTriggerSegmentIndex = null;
+        state.splitAction = { actorId, splitId, kind };
+        state.drawType = null;
+        state.drawing = false;
+        map.getContainer().style.cursor = 'crosshair';
+        showNotice(`Klik op de hoofdroute voor het ${kind === 'start' ? 'startpunt' : 'mergepunt'}.`);
+    }
+
+    function drawSplitAlternate(actorId, splitId) {
+        state.selectedActorId = actorId;
+        state.triggerMode = false;
+        state.pendingTriggerActorId = null;
+        state.pendingTriggerSegmentIndex = null;
+        state.pendingSplitId = splitId;
+        state.splitAction = null;
+        state.drawType = 'split-alt';
+        state.drawing = true;
+        map.getContainer().style.cursor = 'crosshair';
+        updateDrawButtonStyles();
+        showNotice('Klik punten voor de alternatieve route; dubbelklik om te stoppen.');
+    }
+
+    function clearSplitAlternate(actorId, splitId) {
+        const actor = state.actors.find(item => item.id === actorId);
+        const split = actor?.splits?.find(item => item.id === splitId);
+        if (!split) return;
+        saveState();
+        split.points = [];
+        split.segments = [];
+        fullRedraw();
+        autoSave();
+    }
+
+    function updateSplitSegment(actorId, splitId, segmentIndex, field, value) {
+        const actor = state.actors.find(item => item.id === actorId);
+        const split = actor?.splits?.find(item => item.id === splitId);
+        if (!split) return;
+        saveState();
+        while (split.segments.length <= segmentIndex) {
+            split.segments.push({ speed: actor.defaultSpeed || 5, type: actor.defaultType || 'walk', waitTime: 0 });
+        }
+        if (field === 'speed') split.segments[segmentIndex].speed = Math.max(0.1, parseFloat(value) || actor.defaultSpeed || 5);
+        if (field === 'type') {
+            split.segments[segmentIndex].type = value;
+            updateActorSegmentSpeedForType(split, segmentIndex, value);
+        }
+        if (field === 'waitTime') split.segments[segmentIndex].waitTime = Math.max(0, parseFloat(value) || 0);
+        fullRedraw();
+        updateUI(true);
+        autoSave();
+    }
+
+    function enableSplitTriggerPlacement(actorId, splitId, segmentIndex) {
+        state.triggerMode = false;
+        state.pendingTriggerActorId = null;
+        state.pendingTriggerSegmentIndex = null;
+        state.pendingSplitTrigger = { actorId, splitId, segmentIndex };
+        state.drawType = null;
+        state.drawing = false;
+        map.dragging.disable();
+        map.getContainer().style.cursor = 'crosshair';
+        showNotice('Klik op de bootroute waar de split-trigger moet komen.');
+    }
+
+    function setSplitSegmentTrigger(actorId, splitId, segmentIndex, mode) {
+        const actor = state.actors.find(item => item.id === actorId);
+        const split = actor?.splits?.find(item => item.id === splitId);
+        if (!split) return;
+        saveState();
+        while (split.segments.length <= segmentIndex) {
+            split.segments.push({ speed: actor.defaultSpeed || 5, type: actor.defaultType || 'walk', waitTime: 0 });
+        }
+        const segment = split.segments[segmentIndex];
+        if (mode === 'none') {
+            segment.syncToBoat = false;
+            segment.waitTime = 0;
+            segment.boatTriggerDist = 0;
+            state.pendingSplitTrigger = null;
+        } else if (mode === 'trigger') {
+            segment.syncToBoat = false;
+            segment.waitTime = 0;
+            enableSplitTriggerPlacement(actorId, splitId, segmentIndex);
+        } else {
+            segment.syncToBoat = false;
+            segment.boatTriggerDist = 0;
+            if (!segment.waitTime) segment.waitTime = 60;
+            state.pendingSplitTrigger = null;
+        }
         updateUI(true);
         autoSave();
     }
@@ -2218,6 +2573,79 @@
         if (actor.points.length < 2) {
             html += '<p class="text-xs text-slate-500 italic bg-slate-50 p-3 rounded-lg border border-slate-200">Klik op "Acteur" bovenaan en teken eerst een route op de kaart.</p>';
         }
+        html += `
+            <div class="border-t border-slate-200 pt-3 mt-3">
+                <div class="flex items-center justify-between mb-2">
+                    <label class="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Duo splits</label>
+                    <button onclick="addActorSplit('${actor.id}')" class="px-2 py-1 text-[10px] font-semibold text-indigo-700 bg-indigo-50 rounded hover:bg-indigo-100">+ Split</button>
+                </div>
+                <div class="space-y-2">
+                    ${(actor.splits || []).map(split => `
+                        <div class="bg-indigo-50 border border-indigo-200 rounded-lg p-2.5">
+                            <div class="flex justify-between items-center mb-2">
+                                <input value="${split.name}" onchange="saveState();let s=state.actors.find(a=>a.id==='${actor.id}').splits.find(x=>x.id==='${split.id}');s.name=this.value;autoSave();"
+                                    class="bg-transparent text-xs font-bold text-indigo-900 min-w-0 w-32 border-b border-indigo-200 outline-none">
+                                <div class="flex items-center gap-2">
+                                    <label class="text-[10px] text-indigo-700">Kleur
+                                        <input type="color" value="${split.color || '#0f766e'}" title="Kleur van de splitacteur"
+                                            onchange="saveState();let s=state.actors.find(a=>a.id==='${actor.id}').splits.find(x=>x.id==='${split.id}');s.color=this.value;fullRedraw();autoSave();"
+                                            class="w-6 h-6 p-0 border-0 rounded cursor-pointer">
+                                    </label>
+                                    <button onclick="removeActorSplit('${actor.id}','${split.id}')" class="text-red-500 text-xs">Verwijder</button>
+                                </div>
+                            </div>
+                            <div class="grid grid-cols-2 gap-2 text-[10px] text-slate-600 mb-2">
+                                <label>Start (m)<input type="number" min="0" placeholder="kies op route" value="${split.startDist ?? ''}" onchange="saveState();let s=state.actors.find(a=>a.id==='${actor.id}').splits.find(x=>x.id==='${split.id}');s.startDist=this.value===''?null:Math.max(0,parseFloat(this.value)||0);if(s.mergeDist!==null&&s.mergeDist<=s.startDist)s.mergeDist=null;fullRedraw();autoSave();" class="w-full border border-indigo-200 rounded px-1.5 py-1 bg-white"></label>
+                                <label>Merge (m)<input type="number" min="0" placeholder="kies later op route" value="${split.mergeDist ?? ''}" onchange="saveState();let s=state.actors.find(a=>a.id==='${actor.id}').splits.find(x=>x.id==='${split.id}');let value=this.value===''?null:Math.max(0,parseFloat(this.value)||0);s.mergeDist=value!==null&&s.startDist!==null&&value>s.startDist?value:null;fullRedraw();autoSave();" class="w-full border border-indigo-200 rounded px-1.5 py-1 bg-white"></label>
+                            </div>
+                            <div class="grid grid-cols-2 gap-2 text-[10px] text-slate-600 mb-2">
+                                <label>Starttijd (sec)<input type="number" min="0" placeholder="auto" value="${split.startTime ?? ''}" onchange="saveState();let s=state.actors.find(a=>a.id==='${actor.id}').splits.find(x=>x.id==='${split.id}');s.startTime=this.value===''?null:Math.max(0,parseFloat(this.value)||0);autoSave();" class="w-full border border-indigo-200 rounded px-1.5 py-1 bg-white"></label>
+                                <label>Mergetijd (sec)<input type="number" min="0" placeholder="auto" value="${split.mergeTime ?? ''}" onchange="saveState();let s=state.actors.find(a=>a.id==='${actor.id}').splits.find(x=>x.id==='${split.id}');s.mergeTime=this.value===''?null:Math.max(0,parseFloat(this.value)||0);autoSave();" class="w-full border border-indigo-200 rounded px-1.5 py-1 bg-white"></label>
+                            </div>
+                            <div class="grid grid-cols-2 gap-1">
+                                <button onclick="setSplitPoint('${actor.id}','${split.id}','start')" class="py-1 bg-white border border-indigo-200 rounded text-[10px] text-indigo-700">Klik start op route</button>
+                                <button onclick="setSplitPoint('${actor.id}','${split.id}','merge')" class="py-1 bg-white border border-indigo-200 rounded text-[10px] text-indigo-700">Klik merge op route</button>
+                            </div>
+                            <div class="mt-2 space-y-1.5">
+                                <p class="text-[10px] font-semibold text-indigo-900">Splitroute-delen</p>
+                                ${Array.from({ length: (split.points || []).length + 1 }, (_, segmentIndex) => {
+                                    const segment = split.segments[segmentIndex] || { type: actor.defaultType || 'walk', speed: actor.defaultSpeed || 5, waitTime: 0 };
+                                    return `
+                                    <div class="bg-white border border-indigo-100 rounded p-2">
+                                        <div class="text-[10px] text-slate-500 mb-1">Deel ${segmentIndex + 1}</div>
+                                        <div class="grid grid-cols-2 gap-1.5">
+                                            <select onchange="updateSplitSegment('${actor.id}','${split.id}',${segmentIndex},'type',this.value)" class="border border-slate-200 rounded px-1.5 py-1 text-[10px]">
+                                                <option value="walk" ${segment.type === 'walk' ? 'selected' : ''}>Lopen</option>
+                                                <option value="run" ${segment.type === 'run' ? 'selected' : ''}>Rennen</option>
+                                                <option value="bike" ${segment.type === 'bike' ? 'selected' : ''}>Fietsen</option>
+                                                <option value="car" ${segment.type === 'car' ? 'selected' : ''}>Auto</option>
+                                            </select>
+                                            <label class="text-[10px] text-slate-500">km/u
+                                                <input type="number" min="0.1" step="0.1" value="${segment.speed || actor.defaultSpeed || 5}" onchange="updateSplitSegment('${actor.id}','${split.id}',${segmentIndex},'speed',this.value)" class="w-full border border-slate-200 rounded px-1.5 py-1 text-[10px]">
+                                            </label>
+                                        </div>
+                                        <label class="text-[10px] text-slate-500 block mt-1">Wachttijd (seconden)
+                                            <input type="number" min="0" step="1" value="${segment.waitTime || 0}" onchange="updateSplitSegment('${actor.id}','${split.id}',${segmentIndex},'waitTime',this.value)" class="w-full border border-slate-200 rounded px-1.5 py-1 text-[10px]">
+                                        </label>
+                                        <div class="flex items-center gap-2 mt-2 text-[10px]">
+                                            <span class="text-slate-500">Trigger:</span>
+                                            <label><input type="radio" name="split_trigger_${split.id}_${segmentIndex}" ${!segment.boatTriggerDist && !segment.waitTime ? 'checked' : ''} onchange="setSplitSegmentTrigger('${actor.id}','${split.id}',${segmentIndex},'none')"> Geen</label>
+                                            <label><input type="radio" name="split_trigger_${split.id}_${segmentIndex}" ${segment.boatTriggerDist > 0 ? 'checked' : ''} onchange="setSplitSegmentTrigger('${actor.id}','${split.id}',${segmentIndex},'trigger')"> Boot</label>
+                                            <label><input type="radio" name="split_trigger_${split.id}_${segmentIndex}" ${segment.waitTime > 0 && !segment.boatTriggerDist ? 'checked' : ''} onchange="setSplitSegmentTrigger('${actor.id}','${split.id}',${segmentIndex},'wait')"> Wacht</label>
+                                        </div>
+                                        ${segment.boatTriggerDist > 0 ? `
+                                            <button onclick="enableSplitTriggerPlacement('${actor.id}','${split.id}',${segmentIndex})" class="w-full mt-1 py-1 bg-indigo-600 text-white rounded text-[10px]">Klik bootroute (${Math.round(segment.boatTriggerDist)} m)</button>
+                                        ` : ''}
+                                    </div>`;
+                                }).join('')}
+                            </div>
+                            <button onclick="drawSplitAlternate('${actor.id}','${split.id}')" class="w-full mt-1 py-1.5 bg-indigo-600 text-white rounded text-[10px]">${split.points.length ? 'Alternatieve route aanpassen' : 'Teken alternatieve route'}</button>
+                            ${split.points.length ? `<button onclick="clearSplitAlternate('${actor.id}','${split.id}')" class="w-full mt-1 py-1 text-[10px] text-red-600 hover:bg-red-50 rounded">Wis alternatief (${split.points.length} punten)</button>` : '<p class="text-[10px] text-slate-500 mt-1">De route start bij start en eindigt bij merge; teken alleen de tussenpunten.</p>'}
+                        </div>
+                    `).join('')}
+                </div>
+            </div>
+        `;
         html += `</div></div></div>`;
         container.innerHTML = html;
         const newSegmentScroller = container.querySelector('.max-h-96.overflow-y-auto');
@@ -2246,16 +2674,12 @@
             muteIconOn.classList.add('hidden');
             muteIconOff.classList.remove('hidden');
             // Mute the active audio element if it exists
-            if (activeAudioElement) {
-                activeAudioElement.muted = true;
-            }
+            activeAudioPlayers.forEach(audio => { audio.muted = true; });
         } else {
             muteIconOn.classList.remove('hidden');
             muteIconOff.classList.add('hidden');
             // Unmute the active audio element if it exists
-            if (activeAudioElement) {
-                activeAudioElement.muted = false;
-            }
+            activeAudioPlayers.forEach(audio => { audio.muted = false; });
         }
     });
 
@@ -2372,9 +2796,10 @@
 
     document.getElementById('simSpeed').addEventListener('change', (e) => {
         state.simSpeed = parseFloat(e.target.value);
-        if (activeAudioElement) {
-            activeAudioElement.playbackRate = state.simSpeed;
-        }
+        activeAudioPlayers.forEach(audio => {
+            audio.defaultPlaybackRate = state.simSpeed;
+            audio.playbackRate = state.simSpeed;
+        });
     });
 
     document.getElementById('boatSpeed').addEventListener('change', () => {
@@ -2388,7 +2813,7 @@
         let dt = (timestamp - state.lastFrameTime) / 1000;
         state.lastFrameTime = timestamp;
         state.simTime += dt * state.simSpeed;
-        let totalTime = Math.max(boatTime(), ...state.actors.map(a => getActorSchedule(a).slice(-1)[0]?.endWait || 0), 1);
+        let totalTime = Math.max(boatTime(), ...state.actors.map(getActorSimulationEndTime), 1);
         if (state.simTime >= totalTime) {
             state.simTime = totalTime;
             state.isPlaying = false;
@@ -2444,11 +2869,22 @@
         autoSave,
         stopAllAudio,
         updateUI,
+        updateTimeline,
         updateActorSpeedForType,
         updateActorSegmentSpeedForType,
         changeActorSegmentType,
+        getActorTimeAtDistance,
+        getActorSplitState,
         renameActor,
         changeActorColor,
+        addActorSplit,
+        removeActorSplit,
+        setSplitPoint,
+        drawSplitAlternate,
+        clearSplitAlternate,
+        updateSplitSegment,
+        enableSplitTriggerPlacement,
+        setSplitSegmentTrigger,
         disableTriggerPlacement,
         enableTriggerPlacement,
         updateMapLayout,
