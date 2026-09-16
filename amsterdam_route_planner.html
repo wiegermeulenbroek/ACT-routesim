@@ -87,7 +87,11 @@
         #bottom-timeline.timeline-hidden { transform: translateY(100%); }
         #bottom-timeline.timeline-hidden { pointer-events: none; }
         #bottom-timeline { height: 58px; padding: 6px 16px; box-shadow: 0 -1px 4px rgba(15,23,42,0.06); }
-        #bottom-timeline .timeline-track { height: 16px; }
+        #bottom-timeline .timeline-track { height: 16px; position: relative; }
+        /* Larger invisible hit area so the compact timeline is easier to click/drag without changing its visual height. */
+        #bottom-timeline .timeline-track::before { content: ''; position: absolute; left: 0; right: 0; top: -14px; bottom: -14px; cursor: pointer; }
+        #bottom-timeline .timeline-thumb { cursor: grab; }
+        #bottom-timeline .timeline-thumb::before { content: ''; position: absolute; inset: -10px; border-radius: 50%; }
         #bottom-timeline > p, #bottom-timeline > .flex.justify-between.text-\[10px\] { display: none; }
         #timeline-toggle { position: fixed; right: 16px; bottom: 58px; z-index: 40; height: 24px; padding: 0 10px; border: 1px solid #cbd5e1; border-bottom: 0; border-radius: 6px 6px 0 0; background: white; color: #475569; box-shadow: 0 -1px 4px rgba(15,23,42,0.08); font-size: 11px; }
         #timeline-toggle:hover { background: #eef2ff; color: #4338ca; }
@@ -1135,6 +1139,13 @@
     }
 
     let activeSongRouteDrag = null;
+    // Houdt de Leaflet polyline/label per song vast zodat de tijdlijn-editor de balk op de
+    // route live kan bijwerken tijdens het slepen, zonder een volledige fullRedraw() te doen.
+    let songSegmentHandles = new Map();
+    // Song-id die momenteel op de tijdlijn wordt gesleept/verlengd/ingekort. Zolang dit gezet is,
+    // slaat updateTimeline() het herbouwen van de blokken over, zodat de per-frame aanroep vanuit
+    // simulationLoop (tijdens afspelen) de actieve drag niet kan onderbreken/vernietigen.
+    let activeTimelineDragSongId = null;
 
     function updateSongRouteGeometry(line, label, startDist, endDist) {
         const points = [];
@@ -1151,6 +1162,7 @@
         actorLayer.clearLayers();
         actorHighlightLayer.clearLayers();
         musicLayer.clearLayers();
+        songSegmentHandles.clear();
 
         // Teken de bootroute lijn zodra er minstens twee punten zijn.
         if (state.boot.length > 1) {
@@ -1287,6 +1299,8 @@
                             }),
                             interactive: false
                         }).addTo(musicLayer);
+
+                        songSegmentHandles.set(song.id, { line: segmentLine, label });
 
                         segmentLine.on('mousedown', (e) => {
                             const dragStartDist = findDistanceAlongRoute(state.boot, e.latlng);
@@ -1459,6 +1473,10 @@
         document.getElementById('timelineEnd').textContent = formatTime(totalTime);
 
         let container = document.getElementById('timelineBlocks');
+        // Terwijl er op de tijdlijn gesleept wordt, slaan we het herbouwen van de blokken over.
+        // Anders zou de per-frame aanroep vanuit simulationLoop (tijdens afspelen) het blok dat
+        // net gesleept wordt uit de DOM slopen en de drag halverwege afbreken.
+        if (activeTimelineDragSongId) return;
         container.innerHTML = '';
         state.songs.forEach(song => {
             // Gebruik startDist en endDist voor positiebepaling als die beschikbaar zijn (drag & drop)
@@ -1485,19 +1503,34 @@
             div.innerHTML = `<span class="song-handle left" title="Start aanpassen"></span><span class="song-label" title="${song.name}">${song.name}</span><span class="song-handle right" title="Lengte aanpassen"></span>`;
             
             let isDragging = false, startX = 0, originalStartDist = 0, originalEndDist = 0;
+            let originalTrimStart = 0, originalTrimEnd = song.duration || 0, distPerSecond = 1;
             const totalDist = Math.max(routeDist(state.boot), 1);
             const ensureDistancePosition = () => {
                 if (song.startDist === undefined || song.endDist === undefined) {
                     song.startDist = Math.max(0, (song.startTime || 0) / totalTime * totalDist);
                     song.endDist = Math.min(totalDist, ((song.startTime || 0) + (song.duration || 0)) / totalTime * totalDist);
                 }
+                // trimStart/trimEnd bakenen af welk deel van het oorspronkelijke audiobestand
+                // wordt afgespeeld. Zonder deze velden (oude projecten) is dat gewoon het hele
+                // bestand, zodat gedrag identiek blijft aan voor deze wijziging.
+                if (song.trimStart === undefined) song.trimStart = 0;
+                if (song.trimEnd === undefined) song.trimEnd = song.duration || 0;
             };
             div.addEventListener('pointerdown', (e) => {
                 isDragging = true;
+                activeTimelineDragSongId = song.id;
                 startX = e.clientX;
                 ensureDistancePosition();
                 originalStartDist = song.startDist;
                 originalEndDist = song.endDist;
+                originalTrimStart = song.trimStart;
+                originalTrimEnd = song.trimEnd;
+                // Meters per seconde bij de huidige bootsnelheid: bepaalt hoeveel afstand
+                // overeenkomt met 1 seconde afgespeelde audio, zodat een ingekort/verlengd
+                // tijdlijnblok altijd exact overeenkomt met de werkelijk afgespeelde duur
+                // (en dus niet meer hoeft te haperen/versnellen om bij te blijven).
+                const boatSpeedNow = parseFloat(document.getElementById('boatSpeed').value) || 6;
+                distPerSecond = Math.max(0.0001, (boatSpeedNow * 1000) / 3600);
                 div.dataset.dragMode = e.target.closest('.song-handle.left') ? 'resize-left' :
                     e.target.closest('.song-handle.right') ? 'resize-right' : 'move';
                 div.setPointerCapture(e.pointerId);
@@ -1510,11 +1543,27 @@
                 let rect = container.getBoundingClientRect();
                 let deltaX = e.clientX - startX;
                 let deltaDist = (deltaX / rect.width) * totalDist;
-                const minLength = Math.max(1, totalDist / 1000);
+                const minTrimDuration = 0.5; // seconden
+                const minLength = minTrimDuration * distPerSecond;
                 if (div.dataset.dragMode === 'resize-left') {
-                    song.startDist = Math.max(0, Math.min(originalEndDist - minLength, originalStartDist + deltaDist));
+                    // Inkorten/verlengen aan het begin trimt het begin van het bestand
+                    // (trimStart) i.p.v. alleen de balk uit te rekken. Het eindpunt (endDist)
+                    // blijft vast staan als anker.
+                    const rawTrimStart = originalTrimStart + deltaDist / distPerSecond;
+                    const clampedTrimStart = Math.max(0, Math.min(originalTrimEnd - minTrimDuration, rawTrimStart));
+                    const actualDeltaDist = (clampedTrimStart - originalTrimStart) * distPerSecond;
+                    song.trimStart = clampedTrimStart;
+                    song.startDist = Math.max(0, Math.min(originalEndDist - minLength, originalStartDist + actualDeltaDist));
+                    song.endDist = originalEndDist;
                 } else if (div.dataset.dragMode === 'resize-right') {
-                    song.endDist = Math.max(originalStartDist + minLength, Math.min(totalDist, originalEndDist + deltaDist));
+                    // Inkorten/verlengen aan het eind trimt het eind van het bestand (trimEnd).
+                    // Het startpunt (startDist) blijft vast staan als anker.
+                    const rawTrimEnd = originalTrimEnd + deltaDist / distPerSecond;
+                    const clampedTrimEnd = Math.max(originalTrimStart + minTrimDuration, Math.min(song.duration || rawTrimEnd, rawTrimEnd));
+                    const actualDeltaDist = (clampedTrimEnd - originalTrimEnd) * distPerSecond;
+                    song.trimEnd = clampedTrimEnd;
+                    song.startDist = originalStartDist;
+                    song.endDist = Math.max(originalStartDist + minLength, Math.min(totalDist, originalEndDist + actualDeltaDist));
                 } else {
                     const length = originalEndDist - originalStartDist;
                     song.startDist = Math.max(0, Math.min(totalDist - length, originalStartDist + deltaDist));
@@ -1524,10 +1573,14 @@
                 const currentWidth = (song.endDist - song.startDist) / totalDist * 100;
                 div.style.left = `${currentLeft}%`;
                 div.style.width = `${Math.max(currentWidth, 3)}%`;
+                // Live meebewegen op de kaart: de balk op de route volgt direct de sleepbeweging.
+                const handle = songSegmentHandles.get(song.id);
+                if (handle) updateSongRouteGeometry(handle.line, handle.label, song.startDist, song.endDist);
             });
             div.addEventListener('pointerup', () => {
                 if (isDragging) {
                     isDragging = false;
+                    activeTimelineDragSongId = null;
                     div.classList.remove('dragging');
                     delete div.dataset.dragMode;
                     fullRedraw();
@@ -1537,6 +1590,7 @@
             });
             div.addEventListener('pointercancel', () => {
                 isDragging = false;
+                activeTimelineDragSongId = null;
                 div.classList.remove('dragging');
                 delete div.dataset.dragMode;
             });
@@ -1573,26 +1627,73 @@
         updateTimeline();
     }
 
-    function updateSimulationMarkers() {
+    // Persistent simulation marker handles. Recreated only when their icon actually needs to
+    // change (type/color), and simply moved with setLatLng() on every other frame. This avoids
+    // tearing down and rebuilding Leaflet DOM nodes 60x per second, which was the main cause of
+    // stutter during playback and while dragging other UI at the same time.
+    let simMarkerHandles = {
+        boatOuter: null,
+        boatInner: null,
+        actors: new Map() // actorId -> { primary: {marker, type, color}, secondary: {marker, type, color} }
+    };
+
+    function resetSimulationMarkers() {
         simLayer.clearLayers();
-        
+        simMarkerHandles.boatOuter = null;
+        simMarkerHandles.boatInner = null;
+        simMarkerHandles.actors.clear();
+    }
+
+    function ensureActorMarker(entry, pos, type, color, tooltip) {
+        if (!entry.marker) {
+            entry.marker = L.marker(pos, { icon: getActorIcon(type, color) }).addTo(simLayer);
+            entry.type = type;
+            entry.color = color;
+            if (tooltip) entry.marker.bindTooltip(tooltip, { direction: 'top', offset: [0, -12] });
+        } else {
+            entry.marker.setLatLng(pos);
+            if (entry.type !== type || entry.color !== color) {
+                entry.marker.setIcon(getActorIcon(type, color));
+                entry.type = type;
+                entry.color = color;
+            }
+        }
+    }
+
+    function updateSimulationMarkers() {
         if (state.boot.length > 1) {
             let totalTime = Math.max(boatTime(), 0.001);
             let boatPos = pointAtDistance(state.boot, (state.simTime / totalTime) * routeDist(state.boot));
             if (boatPos) {
-                L.circleMarker(boatPos, {
-                    radius: 12, color: '#ffffff', fillColor: '#3b82f6', fillOpacity: 1, weight: 3, interactive: false
-                }).addTo(simLayer);
-                
-                // Alleen de eerste cirkel met pulsatie-effect
-                L.circleMarker(boatPos, {
-                    radius: 12, color: '#3b82f6', fillColor: '#3b82f6', fillOpacity: 0.3, weight: 0, interactive: false
-                }).addTo(simLayer);
+                if (!simMarkerHandles.boatOuter) {
+                    simMarkerHandles.boatOuter = L.circleMarker(boatPos, {
+                        radius: 12, color: '#ffffff', fillColor: '#3b82f6', fillOpacity: 1, weight: 3, interactive: false
+                    }).addTo(simLayer);
+                    simMarkerHandles.boatInner = L.circleMarker(boatPos, {
+                        radius: 12, color: '#3b82f6', fillColor: '#3b82f6', fillOpacity: 0.3, weight: 0, interactive: false
+                    }).addTo(simLayer);
+                } else {
+                    simMarkerHandles.boatOuter.setLatLng(boatPos);
+                    simMarkerHandles.boatInner.setLatLng(boatPos);
+                }
             }
+        } else if (simMarkerHandles.boatOuter) {
+            simLayer.removeLayer(simMarkerHandles.boatOuter);
+            simLayer.removeLayer(simMarkerHandles.boatInner);
+            simMarkerHandles.boatOuter = null;
+            simMarkerHandles.boatInner = null;
         }
-        
+
+        const seenActorIds = new Set();
+
         state.actors.forEach(actor => {
             if (actor.points.length > 1) {
+                seenActorIds.add(actor.id);
+                let entry = simMarkerHandles.actors.get(actor.id);
+                if (!entry) {
+                    entry = { primary: {}, secondary: {} };
+                    simMarkerHandles.actors.set(actor.id, entry);
+                }
                 const splitState = getActorSplitState(actor, state.simTime);
                 let pos = splitState.primary;
                 if (pos) {
@@ -1605,7 +1706,10 @@
                             break;
                         }
                     }
-                    L.marker(pos, { icon: getActorIcon(currentType, actor.color) }).addTo(simLayer);
+                    ensureActorMarker(entry.primary, pos, currentType, actor.color);
+                } else if (entry.primary.marker) {
+                    simLayer.removeLayer(entry.primary.marker);
+                    entry.primary = {};
                 }
                 if (splitState.secondary) {
                     let splitType = actor.defaultType || 'walk';
@@ -1622,9 +1726,20 @@
                             }
                         }
                     }
-                    L.marker(splitState.secondary, { icon: getActorIcon(splitType, split?.color || '#0f766e') }).addTo(simLayer)
-                        .bindTooltip(`${actor.name} · persoon 2`, { direction: 'top', offset: [0, -12] });
+                    ensureActorMarker(entry.secondary, splitState.secondary, splitType, split?.color || '#0f766e', `${actor.name} · persoon 2`);
+                } else if (entry.secondary.marker) {
+                    simLayer.removeLayer(entry.secondary.marker);
+                    entry.secondary = {};
                 }
+            }
+        });
+
+        // Clean up markers for actors that were deleted or no longer have a route.
+        simMarkerHandles.actors.forEach((entry, actorId) => {
+            if (!seenActorIds.has(actorId)) {
+                if (entry.primary.marker) simLayer.removeLayer(entry.primary.marker);
+                if (entry.secondary.marker) simLayer.removeLayer(entry.secondary.marker);
+                simMarkerHandles.actors.delete(actorId);
             }
         });
     }
@@ -1940,10 +2055,10 @@
                 startDist = Math.max(0, endDist - songDurationMeters);
             }
             
-            state.songs.push({ id: crypto.randomUUID(), name, duration: dur, startTime: 0, color, startDist, endDist });
+            state.songs.push({ id: crypto.randomUUID(), name, duration: dur, startTime: 0, color, startDist, endDist, trimStart: 0, trimEnd: dur });
         } else {
             // Geen route, gebruik time-based
-            state.songs.push({ id: crypto.randomUUID(), name, duration: dur, startTime: 0, color });
+            state.songs.push({ id: crypto.randomUUID(), name, duration: dur, startTime: 0, color, trimStart: 0, trimEnd: dur });
         }
         
         document.getElementById('songName').value = '';
@@ -2154,7 +2269,9 @@
                 endDist: endDist,
                 dataUrl: song.dataUrl,
                 duration: song.duration,
-                color: song.color
+                color: song.color,
+                trimStart: 0,
+                trimEnd: song.duration
             });
             
             draggedSongId = null;
@@ -2236,23 +2353,42 @@
             if (!audioUrl) return;
             const segmentLength = Math.max(0.001, song.endDist - song.startDist);
             const progressRatio = Math.min(1, Math.max(0, (currentBoatDist - song.startDist) / segmentLength));
-            const expectedTime = progressRatio * song.duration;
+            // trimStart/trimEnd bakenen af welk deel van het bestand hoort bij dit blok
+            // (aangepast door de DAW-achtige lengte-editor op de tijdlijn). Zonder deze velden
+            // (oude projecten) valt dit terug op het hele bestand, zoals voorheen.
+            const trimStart = song.trimStart !== undefined ? song.trimStart : 0;
+            const trimEnd = song.trimEnd !== undefined ? song.trimEnd : song.duration;
+            const effectiveDuration = Math.max(0.001, trimEnd - trimStart);
+            const expectedTime = trimStart + progressRatio * effectiveDuration;
             let audio = activeAudioPlayers.get(song.id);
             if (!audio) {
                 audio = new Audio(audioUrl);
                 audio.classList.add('uploaded-audio');
-                audio.preservesPitch = true;
-                audio.mozPreservesPitch = true;
-                audio.webkitPreservesPitch = true;
                 audio.muted = state.isMuted;
                 activeAudioPlayers.set(song.id, audio);
                 audio.addEventListener('ended', () => {
                     if (activeAudioPlayers.get(song.id) === audio) activeAudioPlayers.delete(song.id);
                 });
             }
-            audio.defaultPlaybackRate = simSpeed;
-            audio.playbackRate = simSpeed;
-            if (Math.abs(audio.currentTime - expectedTime) > 0.5) audio.currentTime = Math.max(0, Math.min(expectedTime, song.duration - 0.1));
+            // Browsers ondersteunen playbackRate maar tot ~16x en pitch-behoud (WSOLA) wordt
+            // onbetrouwbaar/stil bij extreme snelheden. Boven 4x zetten we preservesPitch uit
+            // zodat het geluid gewoon blijft doorspelen (met hogere toonhoogte) i.p.v. te haperen
+            // of helemaal stil te vallen. De rate wordt geclamped op wat browsers echt aankunnen.
+            const safeRate = Math.min(Math.max(simSpeed, 0.0625), 16);
+            const keepPitch = safeRate <= 4;
+            audio.preservesPitch = keepPitch;
+            audio.mozPreservesPitch = keepPitch;
+            audio.webkitPreservesPitch = keepPitch;
+            try {
+                audio.defaultPlaybackRate = safeRate;
+                audio.playbackRate = safeRate;
+            } catch (e) {
+                console.warn('playbackRate niet ondersteund voor deze snelheid:', e);
+            }
+            // Bij hoge snelheden verspringt expectedTime sneller tussen frames; een te strak
+            // drempel zorgt voor constant her-seeken (en dus haperende/stilvallende audio).
+            const syncThreshold = Math.max(0.5, safeRate * 0.25);
+            if (Math.abs(audio.currentTime - expectedTime) > syncThreshold) audio.currentTime = Math.max(trimStart, Math.min(expectedTime, trimEnd - 0.05));
             if (audio.paused || audio.ended) audio.play().catch(e => console.warn('Audio play blocked:', e));
         });
         const first = targetSongs[0];
@@ -2796,9 +2932,18 @@
 
     document.getElementById('simSpeed').addEventListener('change', (e) => {
         state.simSpeed = parseFloat(e.target.value);
+        const safeRate = Math.min(Math.max(state.simSpeed, 0.0625), 16);
+        const keepPitch = safeRate <= 4;
         activeAudioPlayers.forEach(audio => {
-            audio.defaultPlaybackRate = state.simSpeed;
-            audio.playbackRate = state.simSpeed;
+            audio.preservesPitch = keepPitch;
+            audio.mozPreservesPitch = keepPitch;
+            audio.webkitPreservesPitch = keepPitch;
+            try {
+                audio.defaultPlaybackRate = safeRate;
+                audio.playbackRate = safeRate;
+            } catch (e) {
+                console.warn('playbackRate niet ondersteund voor deze snelheid:', e);
+            }
         });
     });
 
