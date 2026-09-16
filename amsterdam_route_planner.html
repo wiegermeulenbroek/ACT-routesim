@@ -1577,26 +1577,73 @@
         updateTimeline();
     }
 
-    function updateSimulationMarkers() {
+    // Persistent simulation marker handles. Recreated only when their icon actually needs to
+    // change (type/color), and simply moved with setLatLng() on every other frame. This avoids
+    // tearing down and rebuilding Leaflet DOM nodes 60x per second, which was the main cause of
+    // stutter during playback and while dragging other UI at the same time.
+    let simMarkerHandles = {
+        boatOuter: null,
+        boatInner: null,
+        actors: new Map() // actorId -> { primary: {marker, type, color}, secondary: {marker, type, color} }
+    };
+
+    function resetSimulationMarkers() {
         simLayer.clearLayers();
-        
+        simMarkerHandles.boatOuter = null;
+        simMarkerHandles.boatInner = null;
+        simMarkerHandles.actors.clear();
+    }
+
+    function ensureActorMarker(entry, pos, type, color, tooltip) {
+        if (!entry.marker) {
+            entry.marker = L.marker(pos, { icon: getActorIcon(type, color) }).addTo(simLayer);
+            entry.type = type;
+            entry.color = color;
+            if (tooltip) entry.marker.bindTooltip(tooltip, { direction: 'top', offset: [0, -12] });
+        } else {
+            entry.marker.setLatLng(pos);
+            if (entry.type !== type || entry.color !== color) {
+                entry.marker.setIcon(getActorIcon(type, color));
+                entry.type = type;
+                entry.color = color;
+            }
+        }
+    }
+
+    function updateSimulationMarkers() {
         if (state.boot.length > 1) {
             let totalTime = Math.max(boatTime(), 0.001);
             let boatPos = pointAtDistance(state.boot, (state.simTime / totalTime) * routeDist(state.boot));
             if (boatPos) {
-                L.circleMarker(boatPos, {
-                    radius: 12, color: '#ffffff', fillColor: '#3b82f6', fillOpacity: 1, weight: 3, interactive: false
-                }).addTo(simLayer);
-                
-                // Alleen de eerste cirkel met pulsatie-effect
-                L.circleMarker(boatPos, {
-                    radius: 12, color: '#3b82f6', fillColor: '#3b82f6', fillOpacity: 0.3, weight: 0, interactive: false
-                }).addTo(simLayer);
+                if (!simMarkerHandles.boatOuter) {
+                    simMarkerHandles.boatOuter = L.circleMarker(boatPos, {
+                        radius: 12, color: '#ffffff', fillColor: '#3b82f6', fillOpacity: 1, weight: 3, interactive: false
+                    }).addTo(simLayer);
+                    simMarkerHandles.boatInner = L.circleMarker(boatPos, {
+                        radius: 12, color: '#3b82f6', fillColor: '#3b82f6', fillOpacity: 0.3, weight: 0, interactive: false
+                    }).addTo(simLayer);
+                } else {
+                    simMarkerHandles.boatOuter.setLatLng(boatPos);
+                    simMarkerHandles.boatInner.setLatLng(boatPos);
+                }
             }
+        } else if (simMarkerHandles.boatOuter) {
+            simLayer.removeLayer(simMarkerHandles.boatOuter);
+            simLayer.removeLayer(simMarkerHandles.boatInner);
+            simMarkerHandles.boatOuter = null;
+            simMarkerHandles.boatInner = null;
         }
-        
+
+        const seenActorIds = new Set();
+
         state.actors.forEach(actor => {
             if (actor.points.length > 1) {
+                seenActorIds.add(actor.id);
+                let entry = simMarkerHandles.actors.get(actor.id);
+                if (!entry) {
+                    entry = { primary: {}, secondary: {} };
+                    simMarkerHandles.actors.set(actor.id, entry);
+                }
                 const splitState = getActorSplitState(actor, state.simTime);
                 let pos = splitState.primary;
                 if (pos) {
@@ -1609,7 +1656,10 @@
                             break;
                         }
                     }
-                    L.marker(pos, { icon: getActorIcon(currentType, actor.color) }).addTo(simLayer);
+                    ensureActorMarker(entry.primary, pos, currentType, actor.color);
+                } else if (entry.primary.marker) {
+                    simLayer.removeLayer(entry.primary.marker);
+                    entry.primary = {};
                 }
                 if (splitState.secondary) {
                     let splitType = actor.defaultType || 'walk';
@@ -1626,9 +1676,20 @@
                             }
                         }
                     }
-                    L.marker(splitState.secondary, { icon: getActorIcon(splitType, split?.color || '#0f766e') }).addTo(simLayer)
-                        .bindTooltip(`${actor.name} · persoon 2`, { direction: 'top', offset: [0, -12] });
+                    ensureActorMarker(entry.secondary, splitState.secondary, splitType, split?.color || '#0f766e', `${actor.name} · persoon 2`);
+                } else if (entry.secondary.marker) {
+                    simLayer.removeLayer(entry.secondary.marker);
+                    entry.secondary = {};
                 }
+            }
+        });
+
+        // Clean up markers for actors that were deleted or no longer have a route.
+        simMarkerHandles.actors.forEach((entry, actorId) => {
+            if (!seenActorIds.has(actorId)) {
+                if (entry.primary.marker) simLayer.removeLayer(entry.primary.marker);
+                if (entry.secondary.marker) simLayer.removeLayer(entry.secondary.marker);
+                simMarkerHandles.actors.delete(actorId);
             }
         });
     }
