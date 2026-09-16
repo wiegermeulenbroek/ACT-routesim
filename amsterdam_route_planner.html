@@ -1139,6 +1139,13 @@
     }
 
     let activeSongRouteDrag = null;
+    // Houdt de Leaflet polyline/label per song vast zodat de tijdlijn-editor de balk op de
+    // route live kan bijwerken tijdens het slepen, zonder een volledige fullRedraw() te doen.
+    let songSegmentHandles = new Map();
+    // Song-id die momenteel op de tijdlijn wordt gesleept/verlengd/ingekort. Zolang dit gezet is,
+    // slaat updateTimeline() het herbouwen van de blokken over, zodat de per-frame aanroep vanuit
+    // simulationLoop (tijdens afspelen) de actieve drag niet kan onderbreken/vernietigen.
+    let activeTimelineDragSongId = null;
 
     function updateSongRouteGeometry(line, label, startDist, endDist) {
         const points = [];
@@ -1155,6 +1162,7 @@
         actorLayer.clearLayers();
         actorHighlightLayer.clearLayers();
         musicLayer.clearLayers();
+        songSegmentHandles.clear();
 
         // Teken de bootroute lijn zodra er minstens twee punten zijn.
         if (state.boot.length > 1) {
@@ -1291,6 +1299,8 @@
                             }),
                             interactive: false
                         }).addTo(musicLayer);
+
+                        songSegmentHandles.set(song.id, { line: segmentLine, label });
 
                         segmentLine.on('mousedown', (e) => {
                             const dragStartDist = findDistanceAlongRoute(state.boot, e.latlng);
@@ -1463,6 +1473,10 @@
         document.getElementById('timelineEnd').textContent = formatTime(totalTime);
 
         let container = document.getElementById('timelineBlocks');
+        // Terwijl er op de tijdlijn gesleept wordt, slaan we het herbouwen van de blokken over.
+        // Anders zou de per-frame aanroep vanuit simulationLoop (tijdens afspelen) het blok dat
+        // net gesleept wordt uit de DOM slopen en de drag halverwege afbreken.
+        if (activeTimelineDragSongId) return;
         container.innerHTML = '';
         state.songs.forEach(song => {
             // Gebruik startDist en endDist voor positiebepaling als die beschikbaar zijn (drag & drop)
@@ -1498,6 +1512,7 @@
             };
             div.addEventListener('pointerdown', (e) => {
                 isDragging = true;
+                activeTimelineDragSongId = song.id;
                 startX = e.clientX;
                 ensureDistancePosition();
                 originalStartDist = song.startDist;
@@ -1528,10 +1543,14 @@
                 const currentWidth = (song.endDist - song.startDist) / totalDist * 100;
                 div.style.left = `${currentLeft}%`;
                 div.style.width = `${Math.max(currentWidth, 3)}%`;
+                // Live meebewegen op de kaart: de balk op de route volgt direct de sleepbeweging.
+                const handle = songSegmentHandles.get(song.id);
+                if (handle) updateSongRouteGeometry(handle.line, handle.label, song.startDist, song.endDist);
             });
             div.addEventListener('pointerup', () => {
                 if (isDragging) {
                     isDragging = false;
+                    activeTimelineDragSongId = null;
                     div.classList.remove('dragging');
                     delete div.dataset.dragMode;
                     fullRedraw();
@@ -1541,6 +1560,7 @@
             });
             div.addEventListener('pointercancel', () => {
                 isDragging = false;
+                activeTimelineDragSongId = null;
                 div.classList.remove('dragging');
                 delete div.dataset.dragMode;
             });
@@ -2306,18 +2326,31 @@
             if (!audio) {
                 audio = new Audio(audioUrl);
                 audio.classList.add('uploaded-audio');
-                audio.preservesPitch = true;
-                audio.mozPreservesPitch = true;
-                audio.webkitPreservesPitch = true;
                 audio.muted = state.isMuted;
                 activeAudioPlayers.set(song.id, audio);
                 audio.addEventListener('ended', () => {
                     if (activeAudioPlayers.get(song.id) === audio) activeAudioPlayers.delete(song.id);
                 });
             }
-            audio.defaultPlaybackRate = simSpeed;
-            audio.playbackRate = simSpeed;
-            if (Math.abs(audio.currentTime - expectedTime) > 0.5) audio.currentTime = Math.max(0, Math.min(expectedTime, song.duration - 0.1));
+            // Browsers ondersteunen playbackRate maar tot ~16x en pitch-behoud (WSOLA) wordt
+            // onbetrouwbaar/stil bij extreme snelheden. Boven 4x zetten we preservesPitch uit
+            // zodat het geluid gewoon blijft doorspelen (met hogere toonhoogte) i.p.v. te haperen
+            // of helemaal stil te vallen. De rate wordt geclamped op wat browsers echt aankunnen.
+            const safeRate = Math.min(Math.max(simSpeed, 0.0625), 16);
+            const keepPitch = safeRate <= 4;
+            audio.preservesPitch = keepPitch;
+            audio.mozPreservesPitch = keepPitch;
+            audio.webkitPreservesPitch = keepPitch;
+            try {
+                audio.defaultPlaybackRate = safeRate;
+                audio.playbackRate = safeRate;
+            } catch (e) {
+                console.warn('playbackRate niet ondersteund voor deze snelheid:', e);
+            }
+            // Bij hoge snelheden verspringt expectedTime sneller tussen frames; een te strak
+            // drempel zorgt voor constant her-seeken (en dus haperende/stilvallende audio).
+            const syncThreshold = Math.max(0.5, safeRate * 0.25);
+            if (Math.abs(audio.currentTime - expectedTime) > syncThreshold) audio.currentTime = Math.max(0, Math.min(expectedTime, song.duration - 0.1));
             if (audio.paused || audio.ended) audio.play().catch(e => console.warn('Audio play blocked:', e));
         });
         const first = targetSongs[0];
@@ -2861,9 +2894,18 @@
 
     document.getElementById('simSpeed').addEventListener('change', (e) => {
         state.simSpeed = parseFloat(e.target.value);
+        const safeRate = Math.min(Math.max(state.simSpeed, 0.0625), 16);
+        const keepPitch = safeRate <= 4;
         activeAudioPlayers.forEach(audio => {
-            audio.defaultPlaybackRate = state.simSpeed;
-            audio.playbackRate = state.simSpeed;
+            audio.preservesPitch = keepPitch;
+            audio.mozPreservesPitch = keepPitch;
+            audio.webkitPreservesPitch = keepPitch;
+            try {
+                audio.defaultPlaybackRate = safeRate;
+                audio.playbackRate = safeRate;
+            } catch (e) {
+                console.warn('playbackRate niet ondersteund voor deze snelheid:', e);
+            }
         });
     });
 
