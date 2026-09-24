@@ -529,6 +529,7 @@
         updateMapLayout();
     }
 
+    let autoSaveTimer = null;
     const PROJECTS_KEY = 'amsterdam_planner_projects_v3'; // Versie verhoogd voor schone start
     const CURRENT_PROJECT_KEY = 'amsterdam_planner_current_v3';
     const PROJECT_FILE_FORMAT = 'amsterdam-route-planner-project';
@@ -571,7 +572,10 @@
             projects[idx].data = serializeProjectData();
             projects[idx].updatedAt = Date.now();
             saveProjects(projects);
-            renderProjectList();
+            // Geen renderProjectList() hier: dat leest en parset de volledige projectenlijst
+            // (incl. alle base64 audio van ALLE projecten) opnieuw, wat deze op zich al zware
+            // save-operatie nodeloos verdubbelt en de merkbare vertraging/freeze bij slepen
+            // veroorzaakte. De lijst wordt al ververst waar nodig (aanmaken/laden/verwijderen).
         }
     }
 
@@ -764,7 +768,7 @@
         let projects = loadProjects();
         let project = projects.find(p => p.id === projectId);
         if (!project) return;
-        if (state.currentProjectId && state.currentProjectId !== projectId) saveCurrentProject();
+        if (state.currentProjectId && state.currentProjectId !== projectId) flushAutoSave();
         state.currentProjectId = projectId;
         localStorage.setItem(CURRENT_PROJECT_KEY, projectId);
         const data = project.data || {};
@@ -793,6 +797,10 @@
 
     function deleteProject(projectId) {
         if (!confirm('Weet je zeker dat je dit project wilt verwijderen?')) return;
+        if (state.currentProjectId === projectId && autoSaveTimer) {
+            clearTimeout(autoSaveTimer);
+            autoSaveTimer = null;
+        }
         let projects = loadProjects();
         projects = projects.filter(p => p.id !== projectId);
         saveProjects(projects);
@@ -839,8 +847,27 @@
     }
 
     function autoSave() {
-        if (state.currentProjectId) saveCurrentProject();
+        // Debounce: sla niet direct synchroon op bij elke muisbeweging/drop, maar bundel
+        // snel opeenvolgende wijzigingen tot één schrijfactie. saveCurrentProject() leest en
+        // schrijft de volledige projectenlijst (incl. alle base64-audio) en kan bij grote
+        // projecten honderden ms tot seconden duren - zonder debounce voelde dat aan als een
+        // bevriezende UI vlak na het slepen van een nummer.
+        if (!state.currentProjectId) return;
+        clearTimeout(autoSaveTimer);
+        autoSaveTimer = setTimeout(() => {
+            autoSaveTimer = null;
+            saveCurrentProject();
+        }, 250);
     }
+
+    function flushAutoSave() {
+        if (autoSaveTimer) {
+            clearTimeout(autoSaveTimer);
+            autoSaveTimer = null;
+        }
+        saveCurrentProject();
+    }
+    window.addEventListener('beforeunload', flushAutoSave);
 
     function formatTime(sec) {
         sec = Math.max(0, Math.round(sec));
@@ -2281,14 +2308,17 @@
                 startDist = Math.max(0, endDist - songDurationMeters);
             }
             
-            // Voeg nieuw muzieksegment toe
+            // Voeg nieuw muzieksegment toe. Let op: we kopiëren hier bewust GEEN dataUrl mee -
+            // die staat al (één keer) in state.uploadedMusic en wordt via fileId opgezocht bij
+            // het afspelen. Elke extra kopie verdubbelt de projectgrootte per segment, wat bij
+            // lange bestanden en meerdere segmenten voor merkbare vertraging zorgt bij opslaan
+            // (saveState/autoSave) en dus bij het slepen zelf.
             state.songs.push({
-                id: 'song_' + Date.now(),
+                id: 'song_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8),
                 fileId: song.id,
                 name: song.name,
                 startDist: startDist,
                 endDist: endDist,
-                dataUrl: song.dataUrl,
                 duration: song.duration,
                 color: song.color,
                 trimStart: 0,
@@ -2368,6 +2398,11 @@
             return;
         }
         const simSpeed = Math.max(0.1, parseFloat(document.getElementById('simSpeed').value) || 1);
+        // Als er meerdere nummers tegelijk klinken (lagen over elkaar), telt hun volume simpelweg
+        // op. Bij vol volume per laag leidt dat al snel tot digitale clipping ("ruis"/vervorming).
+        // Door het volume per laag te verdelen (1/sqrt(aantal) is een gangbare vuistregel om de
+        // waargenomen luidheid ongeveer gelijk te houden) blijft het samen afspelen schoon klinken.
+        const layerVolume = targetSongs.length > 1 ? 1 / Math.sqrt(targetSongs.length) : 1;
         targetSongs.forEach(song => {
             const targetFile = song.fileId ? state.uploadedMusic.find(file => file.id === song.fileId) : null;
             const audioUrl = targetFile ? targetFile.dataUrl : (song.dataUrl || song.url);
@@ -2391,6 +2426,7 @@
                     if (activeAudioPlayers.get(song.id) === audio) activeAudioPlayers.delete(song.id);
                 });
             }
+            audio.volume = layerVolume;
             // Browsers ondersteunen playbackRate maar tot ~16x en pitch-behoud (WSOLA) wordt
             // onbetrouwbaar/stil bij extreme snelheden. Boven 4x zetten we preservesPitch uit
             // zodat het geluid gewoon blijft doorspelen (met hogere toonhoogte) i.p.v. te haperen
@@ -2989,6 +3025,13 @@
             btn.classList.add('btn-primary');
             // Stop all audio when simulation ends
             stopAllAudio();
+            updateSimulationMarkers();
+            updateTimeline();
+            // Belangrijk: geen playUploadedMusic() meer aanroepen na stopAllAudio() in dezelfde
+            // tick. Anders wordt er direct een nieuw audio-element gestart voor elk nummer dat
+            // toevallig bij het (nu bevroren) eindpunt ligt, waardoor je het begin van dat nummer
+            // nog een keer hoort vlak nadat de simulatie is gestopt.
+            return;
         }
         updateSimulationMarkers();
         updateTimeline();
