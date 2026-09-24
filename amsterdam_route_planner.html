@@ -120,6 +120,8 @@
         #video360-launcher.hidden { display: none; }
         #video360-launcher { position: fixed; right: 26rem; bottom: 74px; z-index: 55; background: #1e293b; color: white; border-radius: 8px; padding: 6px 10px; font-size: 11px; box-shadow: 0 4px 12px rgba(0,0,0,0.3); }
         #video360-launcher:hover { background: #334155; }
+        #video360ModeBtn:disabled { opacity: 0.45; cursor: not-allowed; }
+        .boat-marker-clickable { cursor: pointer; }
     </style>
 </head>
 <body class="bg-slate-50 text-slate-800 h-screen flex flex-col overflow-hidden">
@@ -150,6 +152,12 @@
             <button id="muteBtn" class="flex items-center gap-2 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-sm font-medium transition-colors" title="Geluid dempen">
                 <svg id="muteIconOn" class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.536 8.464a5 5 0 010 7.072m2.828-9.9a9 9 0 010 12.728M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z"/></svg>
                 <svg id="muteIconOff" class="w-4 h-4 hidden" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15zM17 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2"/></svg>
+            </button>
+            <button id="video360OpenBtn" onclick="openVideo360Dialog()" class="flex items-center gap-2 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-sm font-medium transition-colors" title="360°-video instellen (uploaden en ankerpunten zetten)">
+                🎥 360°
+            </button>
+            <button id="video360ModeBtn" onclick="toggleVideo360Mode()" disabled class="flex items-center gap-2 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-sm font-medium transition-colors" title="Video-modus: de 360°-video wordt de klok van de simulatie">
+                Video-modus: UIT
             </button>
             <button id="undoBtn" class="flex items-center gap-2 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-sm font-medium transition-colors" title="Ongedaan maken (Ctrl+Z)">
                 <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 10h10a8 8 0 018 8v2M3 10l6 6m-6-6l6-6"/></svg>
@@ -303,6 +311,50 @@
         </form>
     </div>
 
+    <div id="video360-dialog" class="hidden">
+        <div class="w-[440px] max-h-[82vh] overflow-y-auto bg-white rounded-xl shadow-xl p-5">
+            <div class="flex items-center justify-between mb-3">
+                <h3 class="text-sm font-bold text-slate-800">360°-video van de rondvaart</h3>
+                <button type="button" onclick="closeVideo360Dialog()" class="text-slate-400 hover:text-slate-700 text-xl leading-none">&times;</button>
+            </div>
+            <div id="video360-empty">
+                <p class="text-xs text-slate-500 mb-3">Upload een video van de daadwerkelijke rondvaart. Speel de video af, pauzeer op een herkenbaar moment en klik op de kaart op de bijbehorende plek om een ankerpunt te zetten. Met minimaal 2 ankerpunten kan de simulatie de video volgen (de boot vaart immers niet steady).</p>
+                <button type="button" onclick="importVideo360()" class="w-full py-2.5 bg-gradient-to-r from-purple-500 to-indigo-600 text-white rounded-lg text-sm font-semibold hover:from-purple-600 hover:to-indigo-700 transition-all">Video uploaden</button>
+            </div>
+            <div id="video360-configured" class="hidden">
+                <div class="flex items-center justify-between text-xs text-slate-600 mb-2">
+                    <span id="video360-name" class="font-semibold truncate"></span>
+                    <button type="button" onclick="importVideo360()" class="text-indigo-600 hover:underline shrink-0 ml-2">Vervangen</button>
+                </div>
+                <video id="video360-calibrate-player" controls playsinline class="w-full rounded-lg bg-black mb-3" style="max-height: 240px;"></video>
+                <div class="flex items-center justify-between mb-2">
+                    <h4 class="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Ankerpunten</h4>
+                    <button type="button" id="video360-add-anchor-btn" onclick="beginVideo360AnchorCapture()" class="text-xs bg-indigo-600 text-white px-2.5 py-1.5 rounded-lg hover:bg-indigo-700 transition-colors">+ Anker (klik op kaart)</button>
+                </div>
+                <p id="video360-anchor-hint" class="hidden text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded p-2 mb-2">Klik nu op de kaart op de plek waar de boot in de video op dit moment is. (<button type="button" onclick="cancelVideo360AnchorCapture()" class="underline">annuleren</button>)</p>
+                <div id="video360-anchorList" class="space-y-1.5 max-h-40 overflow-y-auto"></div>
+            </div>
+            <div class="flex justify-end mt-4">
+                <button type="button" onclick="closeVideo360Dialog()" class="px-3 py-2 text-sm text-slate-600 rounded-lg hover:bg-slate-100">Sluiten</button>
+            </div>
+        </div>
+    </div>
+
+    <button id="video360-launcher" class="hidden" onclick="enterVideo360Mode('full')" title="360°-video openen">🎥 360°-video openen</button>
+
+    <div id="video360-pip" class="hidden">
+        <div id="video360-pip-header">
+            <span>360°-video</span>
+            <div>
+                <button type="button" onclick="toggleVideo360Expand()" title="Groter/kleiner maken">⤢</button>
+                <button type="button" onclick="closeVideo360Viewer()" title="Video-modus verlaten">✕</button>
+            </div>
+        </div>
+        <div id="video360-pip-body">
+            <video id="video360-player" controls playsinline></video>
+        </div>
+    </div>
+
 <script>
     // Wacht tot de DOM volledig geladen is voordat we de kaart initialiseren
     document.addEventListener('DOMContentLoaded', () => {
@@ -358,7 +410,9 @@
             undoStack: [],
             redoStack: [],
             isMuted: false,
-            musicListCollapsed: false
+            musicListCollapsed: false,
+            video360: null, // { id, name, url, anchors: [{ videoTime, dist }] }
+            video360Mode: 'off' // 'off' | 'on' (video is de klok van de simulatie)
         };
 
         function normalizeActor(actor) {
@@ -443,7 +497,8 @@
             boot: state.boot.map(p => [p.lat, p.lng]),
             actors: state.actors.map(a => ({ ...a, points: a.points.map(p => [p.lat, p.lng]), segments: a.segments.map(segment => ({ ...segment })), splits: (a.splits || []).map(split => ({ ...split, points: (split.points || []).map(p => [p.lat, p.lng]), segments: (split.segments || []).map(segment => ({ ...segment })) })) })),
             songs: state.songs.map(song => ({ ...song })),
-            uploadedMusic: (state.uploadedMusic || []).map(file => ({ ...file }))
+            uploadedMusic: (state.uploadedMusic || []).map(file => ({ ...file })),
+            video360: state.video360 ? { ...state.video360, anchors: (state.video360.anchors || []).map(a => ({ ...a })) } : null
         };
     }
 
@@ -457,6 +512,7 @@
         });
         state.songs = (snapshot.songs || []).map(song => ({ ...song }));
         state.uploadedMusic = (snapshot.uploadedMusic || []).map(file => ({ ...file }));
+        state.video360 = snapshot.video360 ? { ...snapshot.video360, anchors: (snapshot.video360.anchors || []).map(a => ({ ...a })) } : null;
     }
 
     function saveState() {
@@ -594,6 +650,7 @@
             })),
             songs: state.songs.map(song => ({ ...song })),
             uploadedMusic: (state.uploadedMusic || []).map(file => ({ ...file })),
+            video360: state.video360 ? { ...state.video360, anchors: (state.video360.anchors || []).map(a => ({ ...a })) } : null,
             boatSpeed: document.getElementById('boatSpeed').value
         };
     }
@@ -624,6 +681,7 @@
                 })),
                 songs: data.songs,
                 uploadedMusic: data.uploadedMusic,
+                video360: data.video360 || null,
                 boatSpeed: data.boatSpeed || 6
             }
         };
@@ -675,6 +733,8 @@
                 }));
                 state.songs = importedData.songs.map(song => ({ ...song }));
                 state.uploadedMusic = importedData.uploadedMusic.map(file => ({ ...file }));
+                state.video360 = importedData.video360 || null;
+                state.video360Mode = 'off';
                 state.selectedActorId = null;
                 state.simTime = 0;
                 state.isPlaying = false;
@@ -685,6 +745,7 @@
                 updateUI(false);
                 updateSimulationMarkers();
                 updateTimeline();
+                refreshVideo360UI();
                 autoSave();
                 setTimeout(() => map.invalidateSize(), 50);
                 showNotice(`Bestand "${file.name}" geladen (versie ${normalized.version}; ${importedData.boot.length} bootpunten, ${importedData.actors.length} acteurs, ${importedData.songs.length} songs).`);
@@ -756,7 +817,7 @@
             name: name.trim(),
             createdAt: Date.now(),
             updatedAt: Date.now(),
-            data: { boot: [], actors: [], songs: [], uploadedMusic: [], boatSpeed: 6 }
+            data: { boot: [], actors: [], songs: [], uploadedMusic: [], video360: null, boatSpeed: 6 }
         };
         projects.push(newProject);
         saveProjects(projects);
@@ -781,6 +842,8 @@
         });
         state.songs = data.songs || [];
         state.uploadedMusic = data.uploadedMusic || [];
+        state.video360 = data.video360 || null;
+        state.video360Mode = 'off';
         state.selectedActorId = null;
         state.simTime = 0;
         state.isPlaying = false;
@@ -792,6 +855,7 @@
         updateUI(false);
         updateSimulationMarkers();
         updateTimeline();
+        refreshVideo360UI();
         setTimeout(() => map.invalidateSize(), 50);
     }
 
@@ -1718,8 +1782,15 @@
                         radius: 12, color: '#ffffff', fillColor: '#3b82f6', fillOpacity: 1, weight: 3, interactive: false
                     }).addTo(simLayer);
                     simMarkerHandles.boatInner = L.circleMarker(boatPos, {
-                        radius: 12, color: '#3b82f6', fillColor: '#3b82f6', fillOpacity: 0.3, weight: 0, interactive: false
+                        radius: 12, color: '#3b82f6', fillColor: '#3b82f6', fillOpacity: 0.3, weight: 0,
+                        interactive: true, bubblingMouseEvents: false, className: 'boat-marker-clickable'
                     }).addTo(simLayer);
+                    // Klik op de boot opent de 360°-video (indien geconfigureerd) net als bij
+                    // streetview: de video wordt de klok totdat je 'm weer sluit.
+                    simMarkerHandles.boatInner.on('click', () => {
+                        if (video360HasEnoughAnchors()) enterVideo360Mode('full');
+                        else showNotice('Nog geen 360°-video met minimaal 2 ankerpunten ingesteld.', 'error');
+                    });
                 } else {
                     simMarkerHandles.boatOuter.setLatLng(boatPos);
                     simMarkerHandles.boatInner.setLatLng(boatPos);
@@ -1894,8 +1965,296 @@
         return bestAccDist;
     }
 
-    
+    // ===== 360°-video: ankerpunten koppelen aan afstand langs de bootroute =====
+    // Elk ankerpunt is { videoTime (seconden in het bestand), dist (meters langs state.boot) }.
+    // Met minimaal 2 ankerpunten kunnen we in beide richtingen interpoleren (piecewise-linear),
+    // zodat de video de "klok" kan zijn: videoTime -> dist (om de boot/acteurs/tijdlijn mee te
+    // bewegen) en dist -> videoTime (om de video op de juiste plek te starten als je op de boot
+    // klikt terwijl de normale simulatieklok aan het lopen was).
+    function getSortedVideo360AnchorsByDist() {
+        if (!state.video360 || !Array.isArray(state.video360.anchors)) return [];
+        return [...state.video360.anchors].sort((a, b) => a.dist - b.dist);
+    }
+
+    function getSortedVideo360AnchorsByTime() {
+        if (!state.video360 || !Array.isArray(state.video360.anchors)) return [];
+        return [...state.video360.anchors].sort((a, b) => a.videoTime - b.videoTime);
+    }
+
+    function video360HasEnoughAnchors() {
+        return !!(state.video360 && getSortedVideo360AnchorsByDist().length >= 2);
+    }
+
+    function video360DistToTime(distMeters) {
+        const anchors = getSortedVideo360AnchorsByDist();
+        if (anchors.length === 0) return null;
+        if (anchors.length === 1) return anchors[0].videoTime;
+        if (distMeters <= anchors[0].dist) {
+            const a = anchors[0], b = anchors[1];
+            const slope = (b.videoTime - a.videoTime) / Math.max(0.001, b.dist - a.dist);
+            return Math.max(0, a.videoTime + (distMeters - a.dist) * slope);
+        }
+        for (let i = 1; i < anchors.length; i++) {
+            if (distMeters <= anchors[i].dist) {
+                const a = anchors[i - 1], b = anchors[i];
+                const t = (distMeters - a.dist) / Math.max(0.001, b.dist - a.dist);
+                return a.videoTime + t * (b.videoTime - a.videoTime);
+            }
+        }
+        const a = anchors[anchors.length - 2], b = anchors[anchors.length - 1];
+        const slope = (b.videoTime - a.videoTime) / Math.max(0.001, b.dist - a.dist);
+        return Math.max(0, b.videoTime + (distMeters - b.dist) * slope);
+    }
+
+    function video360TimeToDist(videoTime) {
+        const anchors = getSortedVideo360AnchorsByTime();
+        if (anchors.length === 0) return null;
+        if (anchors.length === 1) return anchors[0].dist;
+        if (videoTime <= anchors[0].videoTime) {
+            const a = anchors[0], b = anchors[1];
+            const slope = (b.dist - a.dist) / Math.max(0.001, b.videoTime - a.videoTime);
+            return Math.max(0, a.dist + (videoTime - a.videoTime) * slope);
+        }
+        for (let i = 1; i < anchors.length; i++) {
+            if (videoTime <= anchors[i].videoTime) {
+                const a = anchors[i - 1], b = anchors[i];
+                const t = (videoTime - a.videoTime) / Math.max(0.001, b.videoTime - a.videoTime);
+                return a.dist + t * (b.dist - a.dist);
+            }
+        }
+        const a = anchors[anchors.length - 2], b = anchors[anchors.length - 1];
+        const slope = (b.dist - a.dist) / Math.max(0.001, b.videoTime - a.videoTime);
+        return Math.max(0, b.dist + (videoTime - b.videoTime) * slope);
+    }
+
+    function openVideo360Dialog() {
+        document.getElementById('video360-dialog').classList.remove('hidden');
+        renderVideo360Dialog();
+    }
+
+    function closeVideo360Dialog() {
+        document.getElementById('video360-dialog').classList.add('hidden');
+        cancelVideo360AnchorCapture();
+    }
+
+    async function importVideo360() {
+        if (!window.electronAPI || !window.electronAPI.importVideo360) {
+            showNotice('Video uploaden werkt alleen in de desktop-app (Electron), niet in deze browserversie.', 'error');
+            return;
+        }
+        let result;
+        try {
+            result = await window.electronAPI.importVideo360();
+        } catch (e) {
+            console.error('Video-import mislukt:', e);
+            showNotice('Video importeren is mislukt.', 'error');
+            return;
+        }
+        if (!result) return; // gebruiker heeft de dialoog geannuleerd
+        saveState();
+        // We ondersteunen 1 video per project; ruim het oude bestand op schijf op.
+        if (state.video360 && state.video360.id && state.video360.id !== result.id) {
+            window.electronAPI.removeVideo360(state.video360.id).catch(() => {});
+        }
+        state.video360 = { id: result.id, name: result.name, url: result.url, anchors: [] };
+        renderVideo360Dialog();
+        autoSave();
+    }
+
+    function renderVideo360Dialog() {
+        const empty = document.getElementById('video360-empty');
+        const configured = document.getElementById('video360-configured');
+        if (!state.video360 || !state.video360.url) {
+            empty.classList.remove('hidden');
+            configured.classList.add('hidden');
+            updateVideo360LauncherVisibility();
+            return;
+        }
+        empty.classList.add('hidden');
+        configured.classList.remove('hidden');
+        document.getElementById('video360-name').textContent = state.video360.name || 'Video';
+        const player = document.getElementById('video360-calibrate-player');
+        if (player.getAttribute('src') !== state.video360.url) player.src = state.video360.url;
+        renderVideo360AnchorList();
+        updateVideo360LauncherVisibility();
+    }
+
+    function renderVideo360AnchorList() {
+        const container = document.getElementById('video360-anchorList');
+        const anchors = getSortedVideo360AnchorsByDist();
+        if (anchors.length === 0) {
+            container.innerHTML = '<p class="text-[11px] text-slate-400 italic">Nog geen ankerpunten. Speel de video af, pauzeer op een herkenbaar moment en klik op "+ Anker".</p>';
+            return;
+        }
+        container.innerHTML = anchors.map((anchor, idx) => `
+            <div class="anchor-row">
+                <span class="text-[11px] font-mono text-slate-600 w-14">${formatTime(anchor.videoTime)}</span>
+                <span class="text-[11px] text-slate-500 flex-1">${Math.round(anchor.dist)} m</span>
+                <button type="button" onclick="jumpVideo360CalibratePlayerTo(${anchor.videoTime})" class="text-[10px] text-indigo-600 hover:underline">Ga naartoe</button>
+                <button type="button" onclick="removeVideo360Anchor(${idx})" class="text-slate-400 hover:text-red-600 text-xs">✕</button>
+            </div>
+        `).join('');
+    }
+
+    function jumpVideo360CalibratePlayerTo(t) {
+        const player = document.getElementById('video360-calibrate-player');
+        player.currentTime = t;
+    }
+
+    function removeVideo360Anchor(sortedIndexByDist) {
+        const anchors = getSortedVideo360AnchorsByDist();
+        const toRemove = anchors[sortedIndexByDist];
+        if (!toRemove || !state.video360) return;
+        saveState();
+        state.video360.anchors = state.video360.anchors.filter(a => a !== toRemove);
+        renderVideo360AnchorList();
+        updateVideo360LauncherVisibility();
+        autoSave();
+    }
+
+    let video360WaitingForMapClick = false;
+    function beginVideo360AnchorCapture() {
+        if (!state.video360) return;
+        if (state.boot.length < 2) {
+            showNotice('Teken eerst een bootroute voordat je ankerpunten zet.', 'error');
+            return;
+        }
+        video360WaitingForMapClick = true;
+        document.getElementById('video360-anchor-hint').classList.remove('hidden');
+    }
+
+    function cancelVideo360AnchorCapture() {
+        video360WaitingForMapClick = false;
+        const hint = document.getElementById('video360-anchor-hint');
+        if (hint) hint.classList.add('hidden');
+    }
+
+    function updateVideo360LauncherVisibility() {
+        const ready = video360HasEnoughAnchors();
+        const launcher = document.getElementById('video360-launcher');
+        // De launcher deelt zijn plek met de PIP; alleen tonen als video-modus niet al open is.
+        launcher.classList.toggle('hidden', !ready || state.video360Mode === 'on');
+        updateVideo360ModeButton();
+    }
+
+    function updateVideo360ModeButton() {
+        const btn = document.getElementById('video360ModeBtn');
+        if (!btn) return;
+        const on = state.video360Mode === 'on';
+        const ready = video360HasEnoughAnchors();
+        btn.textContent = on ? '🎥 Video-modus: AAN' : '🎥 Video-modus: UIT';
+        btn.classList.toggle('bg-emerald-600', on);
+        btn.classList.toggle('text-white', on);
+        btn.classList.toggle('bg-slate-100', !on);
+        btn.classList.toggle('text-slate-700', !on);
+        btn.disabled = !ready && !on;
+        btn.title = ready ? 'Video-modus: de 360°-video wordt de klok van de simulatie' : 'Zet eerst minimaal 2 ankerpunten via het 360°-videomenu';
+    }
+
+    // Zolang video-modus aan staat, is de video de klok: elke frame lezen we de huidige
+    // videotijd, zetten die om naar een afstand langs de bootroute (via de ankerpunten) en
+    // sturen daarmee de simulatietijd aan. Zo blijft de kaart synchroon met de echte, niet-steady
+    // vaarsnelheid in de video.
+    let video360SyncRAF = null;
+    function video360SyncTick() {
+        if (state.video360Mode !== 'on') { video360SyncRAF = null; return; }
+        const player = document.getElementById('video360-player');
+        if (player && !player.paused && !player.seeking && Number.isFinite(player.currentTime)) {
+            const distMeters = video360TimeToDist(player.currentTime);
+            const totalDist = routeDist(state.boot);
+            const totalTime = boatTime();
+            if (distMeters !== null && totalDist > 0 && totalTime > 0) {
+                state.simTime = Math.max(0, Math.min(totalTime, (distMeters / totalDist) * totalTime));
+                updateSimulationMarkers();
+                updateTimeline();
+                playUploadedMusic();
+            }
+        }
+        video360SyncRAF = requestAnimationFrame(video360SyncTick);
+    }
+
+    let video360ViewState = 'full'; // alleen runtime UI-status, niet opgeslagen
+    function setVideo360ViewState(view) {
+        video360ViewState = view;
+        const pip = document.getElementById('video360-pip');
+        pip.classList.remove('hidden');
+        pip.classList.toggle('expanded', view === 'full');
+    }
+
+    function enterVideo360Mode(view = 'full') {
+        if (!video360HasEnoughAnchors()) {
+            showNotice('Zet eerst minimaal 2 ankerpunten via het 360°-videomenu.', 'error');
+            return;
+        }
+        const wasOff = state.video360Mode !== 'on';
+        state.video360Mode = 'on';
+        const player = document.getElementById('video360-player');
+        if (player.getAttribute('src') !== state.video360.url) player.src = state.video360.url;
+        if (wasOff) {
+            // Video en normale simulatieklok mogen nooit tegelijk de tijd aansturen.
+            if (state.isPlaying) document.getElementById('playBtn').click();
+            const totalDist = routeDist(state.boot);
+            const totalTime = boatTime();
+            const currentDist = totalTime > 0 ? (state.simTime / totalTime) * totalDist : 0;
+            const targetTime = video360DistToTime(currentDist);
+            if (targetTime !== null) player.currentTime = Math.max(0, targetTime);
+        }
+        setVideo360ViewState(view);
+        document.getElementById('video360-launcher').classList.add('hidden');
+        player.play().catch(e => console.warn('Video-autoplay geblokkeerd, gebruik de afspeelknop:', e));
+        updateVideo360ModeButton();
+        if (!video360SyncRAF) video360SyncRAF = requestAnimationFrame(video360SyncTick);
+    }
+
+    function exitVideo360Mode() {
+        state.video360Mode = 'off';
+        const player = document.getElementById('video360-player');
+        player.pause();
+        document.getElementById('video360-pip').classList.add('hidden');
+        if (video360SyncRAF) { cancelAnimationFrame(video360SyncRAF); video360SyncRAF = null; }
+        updateVideo360LauncherVisibility();
+    }
+
+    function closeVideo360Viewer() {
+        exitVideo360Mode();
+    }
+
+    function toggleVideo360Mode() {
+        if (state.video360Mode === 'on') exitVideo360Mode();
+        else enterVideo360Mode('full');
+    }
+
+    function toggleVideo360Expand() {
+        setVideo360ViewState(video360ViewState === 'full' ? 'pip' : 'full');
+    }
+
+    // Terugzetten naar een schone video-UI-status bij het laden/importeren van een project
+    // (voorkomt een dode video-viewer/PIP die nog naar het vorige project verwijst).
+    function refreshVideo360UI() {
+        exitVideo360Mode();
+        const calibratePlayer = document.getElementById('video360-calibrate-player');
+        const viewerPlayer = document.getElementById('video360-player');
+        calibratePlayer.removeAttribute('src');
+        viewerPlayer.removeAttribute('src');
+        updateVideo360LauncherVisibility();
+    }
+
     map.on('click', (e) => {
+        if (video360WaitingForMapClick) {
+            if (state.video360 && state.boot.length >= 2) {
+                const player = document.getElementById('video360-calibrate-player');
+                const videoTime = player ? (player.currentTime || 0) : 0;
+                const distMeters = calculateDistanceAlongRoute(state.boot, e.latlng);
+                saveState();
+                if (!Array.isArray(state.video360.anchors)) state.video360.anchors = [];
+                state.video360.anchors.push({ videoTime, dist: distMeters });
+                renderVideo360AnchorList();
+                updateVideo360LauncherVisibility();
+                autoSave();
+            }
+            cancelVideo360AnchorCapture();
+            return;
+        }
         if (state.splitAction) {
             const actor = state.actors.find(item => item.id === state.splitAction.actorId);
             const split = actor?.splits?.find(item => item.id === state.splitAction.splitId);
@@ -3100,7 +3459,18 @@
         togglePanel,
         toggleTimeline,
         closeProjectNameDialog,
-        submitProjectName
+        submitProjectName,
+        openVideo360Dialog,
+        closeVideo360Dialog,
+        importVideo360,
+        jumpVideo360CalibratePlayerTo,
+        removeVideo360Anchor,
+        beginVideo360AnchorCapture,
+        cancelVideo360AnchorCapture,
+        toggleVideo360Mode,
+        toggleVideo360Expand,
+        closeVideo360Viewer,
+        enterVideo360Mode
     });
     updateUI(false);
     }); // Sluit de DOMContentLoaded listener
