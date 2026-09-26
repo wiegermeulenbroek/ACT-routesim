@@ -372,16 +372,20 @@
         // Esri "Light Gray" als basislaag. Geen API-key vereist (in tegenstelling tot Carto,
         // dat inmiddels zonder key een "api key required"-watermerk teruggeeft) en geen
         // DNS/netwerkbeleid-blokkade zoals bij de standaard OpenStreetMap-tegelhost.
+        // Esri levert zelf alleen scherpe tegels t/m zoomniveau 16 (maxNativeZoom); Leaflet
+        // vergroot die verder uit tot maxZoom zodat verder inzoomen niet hard stopt.
         const basemapLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}', {
             attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; Esri',
-            maxZoom: 16,
+            maxZoom: 20,
+            maxNativeZoom: 16,
             detectRetina: true
         }).addTo(map);
 
         // Labels (straat-/plaatsnamen) als aparte laag erbovenop, zoals bij de Esri-referentiestijl.
         const basemapLabelsLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}', {
             attribution: '',
-            maxZoom: 16,
+            maxZoom: 20,
+            maxNativeZoom: 16,
             detectRetina: true
         }).addTo(map);
 
