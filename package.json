@@ -1,0 +1,45 @@
+{
+  "name": "amsterdam-route-planner",
+  "version": "1.0.0",
+  "description": "Amsterdam Route & Muziek Planner Pro - desktop app (Electron wrapper)",
+  "main": "electron/main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder",
+    "dist:mac": "electron-builder --mac"
+  },
+  "devDependencies": {
+    "electron": "^31.0.0",
+    "electron-builder": "^24.13.3"
+  },
+  "dependencies": {
+    "electron-updater": "^6.3.4"
+  },
+  "build": {
+    "appId": "nl.wiegermeulenbroek.actroutesim",
+    "productName": "Amsterdam Route Planner",
+    "files": [
+      "electron/**/*",
+      "amsterdam_route_planner.html",
+      "!**/*.md"
+    ],
+    "directories": {
+      "output": "release"
+    },
+    "mac": {
+      "category": "public.app-category.utilities",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": ["arm64", "x64"]
+        }
+      ]
+    },
+    "publish": {
+      "provider": "github",
+      "owner": "wiegermeulenbroek",
+      "repo": "ACT-routesim"
+    }
+  }
+}
