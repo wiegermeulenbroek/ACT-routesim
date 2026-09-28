@@ -1,5 +1,15 @@
 # Amsterdam Route & Muziek Planner Pro
 
+## Online delen
+
+Na het inschakelen van GitHub Pages is de webapp beschikbaar op
+https://wiegermeulenbroek.github.io/ACT-routesim/. Alleen de webapp wordt gepubliceerd; de
+Electron-bronbestanden en project-JSON's worden niet naar de Pages-site gekopieerd.
+
+Deel een project door in de app een JSON-bestand te exporteren en dat bestand apart naar de
+ontvanger te sturen. Die opent de Pages-link en importeert de JSON. De kaart en externe
+webbibliotheken vereisen een internetverbinding.
+
 ## De webapp gebruiken (altijd beschikbaar, geen installatie nodig)
 
 `amsterdam_route_planner.html` is en blijft een losstaand bestand. Dubbelklik erop (of open het
