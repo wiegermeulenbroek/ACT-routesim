@@ -307,9 +307,9 @@
                 <button type="button" onclick="closeProjectNameDialog()" class="px-3 py-2 text-sm text-slate-600 rounded-lg hover:bg-slate-100">Annuleren</button>
                 <button type="submit" class="btn-primary px-3 py-2 text-sm text-white rounded-lg">Opslaan</button>
             </div>
-            <div id="app-notice" class="hidden"></div>
         </form>
     </div>
+    <div id="app-notice" class="hidden fixed top-20 left-1/2 -translate-x-1/2 z-[100] px-4 py-2 rounded-lg shadow-lg text-sm font-medium" role="status" aria-live="polite"></div>
 
     <div id="video360-dialog" class="hidden">
         <div class="w-[440px] max-h-[82vh] overflow-y-auto bg-white rounded-xl shadow-xl p-5">
@@ -361,7 +361,8 @@
         const map = L.map('map', { 
             doubleClickZoom: false,
             zoomControl: true,
-            attributionControl: true
+            attributionControl: true,
+            maxZoom: 22
         }).setView([52.3731, 4.8922], 13);
 
         // Force map size update after initialization
@@ -370,11 +371,19 @@
         }, 100);
 
         // OpenStreetMap standaard-tegels als basislaag. Geen API-key vereist en volledig
-        // dekkend t/m zoomniveau 19 in Amsterdam (Esri's Light Gray-tegels bleken buiten
-        // zoomniveau 16 alleen een "map data not yet available"-placeholder te geven).
+        // dekkend t/m zoomniveau 19 in Amsterdam. De hogere kaartzoom vergroot deze laatste
+        // tegels uit; Retina-detectie staat uit zodat er nooit tiles boven OSM zoom 19 worden
+        // aangevraagd (Leaflet verhoogt met die optie de URL-zoom).
+        // OpenStreetMap standaard-tegels als basislaag. Geen API-key vereist en volledig
+        // dekkend t/m zoomniveau 19 in Amsterdam. detectRetina vraagt op scherpe (hi-DPI)
+        // schermen automatisch tegels één zoomniveau hoger aan voor een scherper beeld; om
+        // te voorkomen dat dit alsnog niet-bestaande tegels boven niveau 19 opvraagt, wordt
+        // maxNativeZoom met dat offset gecompenseerd naar 18. Boven de kaartzoom van 19/20
+        // worden de laatste echte tegels uitvergroot (overzoom) i.p.v. leeg te blijven.
         const basemapLayer = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
             attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
-            maxZoom: 19,
+            maxZoom: 22,
+            maxNativeZoom: 18,
             detectRetina: true
         }).addTo(map);
 
@@ -421,17 +430,37 @@
                 points: Array.isArray(actor.points) ? actor.points : [],
                 segments: Array.isArray(actor.segments) ? actor.segments : []
             };
-            normalized.splits = (Array.isArray(actor.splits) ? actor.splits : []).map(split => ({
-                id: split.id || crypto.randomUUID(),
-                name: split.name || 'Duo split',
-                startDist: Number.isFinite(Number(split.startDist)) ? Number(split.startDist) : 0,
-                mergeDist: Number.isFinite(Number(split.mergeDist)) ? Number(split.mergeDist) : 0,
-                startTime: Number.isFinite(Number(split.startTime)) ? Number(split.startTime) : null,
-                mergeTime: Number.isFinite(Number(split.mergeTime)) ? Number(split.mergeTime) : null,
-                color: split.color || '#0f766e',
-                points: Array.isArray(split.points) ? split.points : [],
-                segments: Array.isArray(split.segments) ? split.segments : []
-            }));
+            normalized.splits = (Array.isArray(actor.splits) ? actor.splits : []).map(split => {
+                const startDist = split.startDist !== null && split.startDist !== undefined && Number.isFinite(Number(split.startDist)) ? Number(split.startDist) : null;
+                const mergeDist = split.mergeDist !== null && split.mergeDist !== undefined && Number.isFinite(Number(split.mergeDist)) ? Number(split.mergeDist) : null;
+                const storedStartTime = split.startTime !== null && split.startTime !== undefined && Number.isFinite(Number(split.startTime)) ? Number(split.startTime) : null;
+                const storedMergeTime = split.mergeTime !== null && split.mergeTime !== undefined && Number.isFinite(Number(split.mergeTime)) ? Number(split.mergeTime) : null;
+                const points = Array.isArray(split.points) ? split.points : [];
+                const segments = Array.isArray(split.segments) ? split.segments.map(segment => ({ ...segment })) : [];
+                while (segments.length < points.length + 1) {
+                    segments.push({
+                        speed: actor.defaultSpeed || 5,
+                        type: actor.defaultType || 'walk',
+                        waitTime: 0,
+                        syncToBoat: false,
+                        boatTriggerDist: 0
+                    });
+                }
+                return {
+                    id: split.id || crypto.randomUUID(),
+                    name: split.name || 'Duo split',
+                    startDist,
+                    mergeDist,
+                    // Older builds accidentally converted unset (null) times to 0 on
+                    // load. A zero timestamp paired with a nonzero route anchor is that
+                    // migration signature; restore automatic timing for those anchors.
+                    startTime: startDist > 0 && storedStartTime === 0 ? null : storedStartTime,
+                    mergeTime: mergeDist > 0 && storedMergeTime === 0 ? null : storedMergeTime,
+                    color: split.color || '#0f766e',
+                    points,
+                    segments
+                };
+            });
             return normalized;
         }
 
@@ -516,15 +545,18 @@
     }
 
     function saveState() {
-        state.undoStack.push(JSON.stringify(getEditableSnapshot()));
+        // Keep snapshots as objects instead of JSON strings. Audio data URLs can be
+        // several megabytes; stringifying the full snapshot for each undo point was
+        // blocking the UI whenever an edit (including a song drop) was made.
+        state.undoStack.push(getEditableSnapshot());
         if (state.undoStack.length > 50) state.undoStack.shift();
         state.redoStack = [];
     }
 
     function undo() {
         if (state.undoStack.length === 0) return;
-        state.redoStack.push(JSON.stringify(getEditableSnapshot()));
-        let prev = JSON.parse(state.undoStack.pop());
+        state.redoStack.push(getEditableSnapshot());
+        let prev = state.undoStack.pop();
         restoreEditableSnapshot(prev);
         fullRedraw();
         updateUI();
@@ -534,8 +566,8 @@
 
     function redo() {
         if (state.redoStack.length === 0) return;
-        state.undoStack.push(JSON.stringify(getEditableSnapshot()));
-        let next = JSON.parse(state.redoStack.pop());
+        state.undoStack.push(getEditableSnapshot());
+        let next = state.redoStack.pop();
         restoreEditableSnapshot(next);
         fullRedraw();
         updateUI();
@@ -613,11 +645,10 @@
     function showNotice(message, type = 'success') {
         const notice = document.getElementById('app-notice');
         notice.textContent = message;
-        notice.className = `px-4 py-2 rounded-lg shadow-lg text-sm font-medium ${
-            type === 'error' ? 'bg-red-600 text-white' : 'bg-emerald-600 text-white'
-        }`;
+        notice.classList.remove('hidden', 'bg-red-600', 'bg-emerald-600');
+        notice.classList.add(type === 'error' ? 'bg-red-600' : 'bg-emerald-600', 'text-white');
         clearTimeout(noticeTimer);
-        noticeTimer = setTimeout(() => notice.classList.add('hidden'), 2800);
+        noticeTimer = setTimeout(() => notice.classList.add('hidden'), type === 'error' ? 8000 : 2800);
     }
 
     function saveCurrentProject() {
@@ -649,7 +680,12 @@
                 }))
             })),
             songs: state.songs.map(song => ({ ...song })),
-            uploadedMusic: (state.uploadedMusic || []).map(file => ({ ...file })),
+            // Keep one persisted copy of each uploaded file. Older projects may also
+            // contain `url` with the same data URL; playback continues to use dataUrl.
+            uploadedMusic: (state.uploadedMusic || []).map(({ url, ...file }) => ({
+                ...file,
+                dataUrl: file.dataUrl || url
+            })),
             video360: state.video360 ? { ...state.video360, anchors: (state.video360.anchors || []).map(a => ({ ...a })) } : null,
             boatSpeed: document.getElementById('boatSpeed').value
         };
@@ -657,20 +693,38 @@
 
     // Keep this migration boundary stable when the app's internal state evolves.
     function normalizeProjectFile(imported) {
-        if (!imported || imported.format !== PROJECT_FILE_FORMAT || !imported.data) {
-            throw new Error('Ongeldig projectbestand');
+        if (!imported || typeof imported !== 'object' || Array.isArray(imported)) {
+            throw new Error('Het bestand bevat geen JSON-projectobject.');
         }
-        if (!Number.isInteger(imported.version) || imported.version < 1 || imported.version > PROJECT_FILE_VERSION) {
-            throw new Error(`Niet-ondersteunde projectversie: ${imported.version}`);
+
+        const hasEnvelope = Object.prototype.hasOwnProperty.call(imported, 'format');
+        if (hasEnvelope && imported.format !== PROJECT_FILE_FORMAT) {
+            throw new Error('Dit JSON-bestand is niet door Amsterdam Route Planner geëxporteerd.');
         }
-        const data = imported.data;
-        if (!Array.isArray(data.boot) || !Array.isArray(data.actors) ||
-            !Array.isArray(data.songs) || !Array.isArray(data.uploadedMusic)) {
-            throw new Error('Ongeldige projectgegevens');
+
+        const version = imported.version ?? 1;
+        if (!Number.isInteger(version) || version < 1 || version > PROJECT_FILE_VERSION) {
+            throw new Error(`Projectversie ${version} wordt niet ondersteund (deze app ondersteunt versie 1).`);
         }
+
+        // Current exports wrap their data with a format/version envelope. Also accept
+        // older plain project objects and legacy envelopes without a format field.
+        const data = imported.data && typeof imported.data === 'object'
+            ? imported.data
+            : imported;
+        if (!Array.isArray(data.boot) || !Array.isArray(data.actors)) {
+            throw new Error('Projectgegevens missen de bootroute of acteurs. Controleer of dit het juiste JSON-bestand is.');
+        }
+        if (data.songs !== undefined && !Array.isArray(data.songs)) {
+            throw new Error('De nummers in dit projectbestand hebben een ongeldig formaat.');
+        }
+        if (data.uploadedMusic !== undefined && !Array.isArray(data.uploadedMusic)) {
+            throw new Error('De geüploade muziek in dit projectbestand heeft een ongeldig formaat.');
+        }
+
         return {
             name: String(imported.name || 'route-project'),
-            version: imported.version,
+            version,
             data: {
                 boot: data.boot,
                 actors: data.actors.map(actor => ({
@@ -679,8 +733,8 @@
                     segments: Array.isArray(actor.segments) ? actor.segments : [],
                     splits: Array.isArray(actor.splits) ? actor.splits : []
                 })),
-                songs: data.songs,
-                uploadedMusic: data.uploadedMusic,
+                songs: data.songs || [],
+                uploadedMusic: data.uploadedMusic || [],
                 video360: data.video360 || null,
                 boatSpeed: data.boatSpeed || 6
             }
@@ -706,8 +760,13 @@
         const link = document.createElement('a');
         link.href = url;
         link.download = `${safeName.replace(/[^a-z0-9-_]+/gi, '_') || 'route-project'}.json`;
+        document.body.appendChild(link);
         link.click();
-        URL.revokeObjectURL(url);
+        link.remove();
+        // Keep the Blob URL alive while the browser starts reading the download. Revoking
+        // it synchronously can produce an empty or truncated JSON file, especially when
+        // projects contain large base64-encoded audio uploads.
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
         const data = exportData.data;
         showNotice(`"${safeName}" opgeslagen: ${data.boot.length} bootpunten, ${data.actors.length} acteurs, ${data.songs.length} songs, ${data.uploadedMusic.length} uploads.`);
     }
@@ -716,6 +775,7 @@
         const file = event.target.files?.[0];
         event.target.value = '';
         if (!file) return;
+        showNotice(`Projectbestand "${file.name}" wordt gelezen...`);
         const reader = new FileReader();
         reader.onerror = () => {
             showNotice('Het projectbestand kon niet worden gelezen.', 'error');
@@ -725,12 +785,19 @@
                 const normalized = normalizeProjectFile(JSON.parse(reader.result));
                 const importedData = normalized.data;
                 state.boot = importedData.boot.map(point => L.latLng(point[0], point[1]));
-                state.actors = importedData.actors.map(actor => ({
-                    ...normalizeActor(actor),
-                    points: actor.points.map(point => L.latLng(point[0], point[1])),
-                    segments: actor.segments.map(segment => ({ ...segment })),
-                    splits: (actor.splits || []).map(split => ({ ...split, points: (split.points || []).map(point => L.latLng(point[0], point[1])), segments: (split.segments || []).map(segment => ({ ...segment })) }))
-                }));
+                state.actors = importedData.actors.map(actor => {
+                    const normalizedActor = normalizeActor(actor);
+                    return {
+                        ...normalizedActor,
+                        points: normalizedActor.points.map(point => L.latLng(point[0], point[1])),
+                        segments: normalizedActor.segments.map(segment => ({ ...segment })),
+                        splits: normalizedActor.splits.map(split => ({
+                            ...split,
+                            points: split.points.map(point => L.latLng(point[0], point[1])),
+                            segments: split.segments.map(segment => ({ ...segment }))
+                        }))
+                    };
+                });
                 state.songs = importedData.songs.map(song => ({ ...song }));
                 state.uploadedMusic = importedData.uploadedMusic.map(file => ({ ...file }));
                 state.video360 = importedData.video360 || null;
@@ -751,7 +818,12 @@
                 showNotice(`Bestand "${file.name}" geladen (versie ${normalized.version}; ${importedData.boot.length} bootpunten, ${importedData.actors.length} acteurs, ${importedData.songs.length} songs).`);
             } catch (error) {
                 console.error('Error importing project:', error);
-                showNotice('Dit is geen geldig Route Planner-projectbestand.', 'error');
+                const message = error instanceof SyntaxError
+                    ? 'Het JSON-bestand is onvolledig of beschadigd. Exporteer het project opnieuw vanuit de oorspronkelijke versie en wacht tot de download helemaal klaar is.'
+                    : error instanceof Error
+                        ? `Project laden mislukt: ${error.message}`
+                        : 'Project laden mislukt door een onbekende fout.';
+                showNotice(message, 'error');
             }
         };
         reader.readAsText(file);
@@ -1000,7 +1072,7 @@
     }
 
     function insertPointIntoRoute(route, latlng) {
-        if (route.length < 2) { route.push(latlng); return; }
+        if (route.length < 2) { route.push(latlng); return route.length - 1; }
         let minDist = Infinity, bestIdx = route.length;
         for (let i = 1; i < route.length; i++) {
             let p1 = route[i - 1], p2 = route[i];
@@ -1016,6 +1088,7 @@
             }
         }
         route.splice(bestIdx, 0, latlng);
+        return bestIdx;
     }
 
     function isNearRoute(route, latlng, tolerancePx = 18) {
@@ -1097,8 +1170,12 @@
     }
 
     function getActorPositionAtTime(actor, time) {
-        let schedule = getActorSchedule(actor);
-        if (schedule.length === 0) return actor.points[0];
+        const schedule = getActorSchedule(actor);
+        return schedule.length === 0 ? actor.points[0] : getPositionAtSchedule(schedule, time);
+    }
+
+    function getPositionAtSchedule(schedule, time) {
+        if (schedule.length === 0) return null;
         
         // Loop door de events en vind de juiste positie
         for (let i = 0; i < schedule.length; i++) {
@@ -1170,60 +1247,53 @@
         return schedule;
     }
 
+    function hasValidSplitAnchors(actor, split) {
+        return actor.points.length > 1 &&
+            split.startDist !== null && split.startDist !== undefined && Number.isFinite(Number(split.startDist)) &&
+            split.mergeDist !== null && split.mergeDist !== undefined && Number.isFinite(Number(split.mergeDist)) &&
+            Number(split.mergeDist) > Number(split.startDist);
+    }
+
     function getActorSplitState(actor, time) {
+        const primary = getActorPositionAtTime(actor, time);
         const split = (actor.splits || []).slice().sort((a, b) => (a.startDist || 0) - (b.startDist || 0))
-            .find(item => actor.points.length > 1 && (item.mergeDist || 0) > (item.startDist || 0));
-        if (!split) return { primary: getActorPositionAtTime(actor, time), secondary: null };
-        const mainSchedule = getActorSchedule(actor);
+            .find(item => hasValidSplitAnchors(actor, item));
+        if (!split) return { primary, secondary: null };
         const totalDist = routeDist(actor.points);
         const startDist = Math.max(0, Math.min(totalDist, Number(split.startDist) || 0));
         const mergeDist = Math.max(startDist, Math.min(totalDist, Number(split.mergeDist) || 0));
-        const mainTotal = mainSchedule[mainSchedule.length - 1]?.time || 0;
         const startTime = split.startTime !== null && split.startTime !== undefined && Number.isFinite(Number(split.startTime)) ? Number(split.startTime) :
             getActorTimeAtDistance(actor, startDist);
         const mergeTime = split.mergeTime !== null && split.mergeTime !== undefined && Number.isFinite(Number(split.mergeTime)) ? Number(split.mergeTime) :
             getActorTimeAtDistance(actor, mergeDist);
         const startPoint = pointAtDistance(actor.points, startDist);
         const mergePoint = pointAtDistance(actor.points, mergeDist);
-        const alternate = getSplitRouteSchedule(split, actor, startPoint);
-        const alternateArrival = startTime + (alternate[alternate.length - 1]?.time || 0);
+        const alternate = getSplitRouteSchedule(split, actor, startPoint, startTime);
+        const alternateArrival = startTime + (alternate[alternate.length - 1]?.endWait || 0);
         const joinTime = Math.max(mergeTime, alternateArrival);
-        if (time < startTime) return { primary: getActorPositionAtTime(actor, time), secondary: null };
-        if (time < joinTime) {
-            const primary = time < mergeTime ? getActorPositionAtTime(actor, time) : mergePoint;
-            const elapsed = Math.max(0, time - startTime);
-            let secondary = alternate[alternate.length - 1].point;
-            if (elapsed <= alternate[alternate.length - 1].time) {
-                for (let i = 0; i < alternate.length - 1; i++) {
-                    if (elapsed <= alternate[i + 1].time) {
-                        const ratio = (elapsed - alternate[i].time) / (alternate[i + 1].time - alternate[i].time || 1);
-                        secondary = L.latLng(
-                            alternate[i].point.lat + (alternate[i + 1].point.lat - alternate[i].point.lat) * ratio,
-                            alternate[i].point.lng + (alternate[i + 1].point.lng - alternate[i].point.lng) * ratio
-                        );
-                        break;
-                    }
-                }
-            }
-            return { primary, secondary, splitId: split.id };
-        }
-        const shiftedMainTime = mergeTime + (time - joinTime);
-        return { primary: getActorPositionAtTime(actor, shiftedMainTime), secondary: null };
+        if (time < startTime || time >= joinTime) return { primary, secondary: null };
+
+        // The original actor always follows its existing schedule, including its waits
+        // and boat triggers. Only the second marker takes the alternate route; if it
+        // reaches the merge first, it waits there until the original actor arrives.
+        const elapsed = Math.max(0, time - startTime);
+        const secondary = getPositionAtSchedule(alternate, elapsed);
+        return { primary, secondary, splitId: split.id };
     }
 
     function getActorSimulationEndTime(actor) {
         const base = getActorSchedule(actor).slice(-1)[0]?.endWait || 0;
         return (actor.splits || []).reduce((end, split) => {
-            if (actor.points.length < 2 || (split.mergeDist || 0) <= (split.startDist || 0)) return end;
+            if (!hasValidSplitAnchors(actor, split)) return end;
             const total = routeDist(actor.points);
             const start = Math.max(0, Math.min(total, Number(split.startDist) || 0));
             const merge = Math.max(start, Math.min(total, Number(split.mergeDist) || 0));
             const startTime = split.startTime !== null && split.startTime !== undefined && Number.isFinite(Number(split.startTime)) ? Number(split.startTime) : getActorTimeAtDistance(actor, start);
             const mergeTime = split.mergeTime !== null && split.mergeTime !== undefined && Number.isFinite(Number(split.mergeTime)) ? Number(split.mergeTime) : getActorTimeAtDistance(actor, merge);
             const startPoint = pointAtDistance(actor.points, start);
-            const alt = getSplitRouteSchedule(split, actor, startPoint);
-            const join = Math.max(mergeTime, startTime + (alt[alt.length - 1]?.time || 0));
-            return Math.max(end, base + Math.max(0, join - mergeTime));
+            const alt = getSplitRouteSchedule(split, actor, startPoint, startTime);
+            const join = Math.max(mergeTime, startTime + (alt[alt.length - 1]?.endWait || 0));
+            return Math.max(end, join);
         }, base);
     }
 
@@ -1327,7 +1397,7 @@
             }
             
             // Teken ook het eerste acteurpunt direct na de eerste klik.
-            if (visibilities.showActorRoutePoints) {
+            if (visibilities.showActorRoutePoints && state.selectedActorId === actor.id) {
                 actor.points.forEach((p, i) => {
                     let marker = L.marker(p, {
                         icon: L.divIcon({
@@ -1361,13 +1431,46 @@
                 });
             }
             (actor.splits || []).forEach(split => {
-                if (actor.points.length < 2 || (split.mergeDist || 0) <= (split.startDist || 0)) return;
+                if (!hasValidSplitAnchors(actor, split)) return;
                 const start = pointAtDistance(actor.points, Number(split.startDist) || 0);
                 const alternatePoints = [start].concat(split.points);
                 const merge = pointAtDistance(actor.points, Number(split.mergeDist) || 0);
                 if (merge) alternatePoints.push(merge);
                 if (alternatePoints.length > 1) {
                     L.polyline(alternatePoints, { color: split.color || '#0f766e', weight: 4, dashArray: '3, 7', opacity: 0.9 }).addTo(actorLayer);
+                }
+                if (visibilities.showActorRoutePoints && state.selectedActorId === actor.id) {
+                    split.points.forEach((point, pointIndex) => {
+                        const marker = L.marker(point, {
+                            icon: L.divIcon({
+                                className: 'route-point-marker',
+                                html: `<div style="width:18px;height:18px;background:#fff;border:3px solid ${split.color || '#0f766e'};border-radius:50%;box-shadow:0 2px 6px rgba(0,0,0,.3);position:relative;"><div class="route-point-delete-btn" onclick="deleteSplitRoutePoint(event, '${actor.id}', '${split.id}', ${pointIndex})"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M18 6L6 18M6 6l12 12"/></svg></div></div>`,
+                                iconSize: [18, 18],
+                                iconAnchor: [9, 9]
+                            }),
+                            draggable: true,
+                            zIndexOffset: 1000
+                        }).addTo(actorLayer);
+                        marker.bindTooltip(`${split.name} · Punt ${pointIndex + 1}`, {
+                            direction: 'top',
+                            className: 'bg-white px-2 py-1 text-xs font-bold rounded border-2 shadow-md',
+                            offset: [0, -12]
+                        });
+                        marker.on('dragstart', () => {
+                            map.dragging.disable();
+                            saveState();
+                        });
+                        marker.on('dragend', event => {
+                            map.dragging.enable();
+                            split.points[pointIndex] = event.target.getLatLng();
+                            fullRedraw();
+                            autoSave();
+                        });
+                        marker.on('dblclick', event => {
+                            L.DomEvent.stopPropagation(event);
+                            deleteSplitRoutePoint(null, actor.id, split.id, pointIndex);
+                        });
+                    });
                 }
             });
         });
@@ -1573,7 +1676,6 @@
                 cb.checked = visibilities.showTriggers;
             }
         });
-        updateMapLayout();
     }
 
     function updateTimeline() {
@@ -1834,10 +1936,12 @@
                     let splitType = actor.defaultType || 'walk';
                     const split = (actor.splits || []).find(item => item.id === splitState.splitId);
                     if (split && split.segments?.length) {
-                        const splitSchedule = getSplitRouteSchedule(split, actor, pointAtDistance(actor.points, Number(split.startDist) || 0));
-                        const splitElapsed = state.simTime - (split.startTime !== null && split.startTime !== undefined && Number.isFinite(Number(split.startTime))
+                        const splitStartTime = split.startTime !== null && split.startTime !== undefined && Number.isFinite(Number(split.startTime))
                             ? Number(split.startTime)
-                            : getActorTimeAtDistance(actor, Number(split.startDist) || 0));
+                            : getActorTimeAtDistance(actor, Number(split.startDist) || 0);
+                        const splitSchedule = getSplitRouteSchedule(split, actor, pointAtDistance(actor.points, Number(split.startDist) || 0), splitStartTime);
+                        const splitElapsed = state.simTime - (split.startTime !== null && split.startTime !== undefined && Number.isFinite(Number(split.startTime))
+                            ? Number(split.startTime) : splitStartTime);
                         for (let i = 0; i < splitSchedule.length - 1; i++) {
                             if (splitElapsed >= splitSchedule[i].endWait && splitElapsed <= splitSchedule[i + 1].time) {
                                 splitType = split.segments[i]?.type || splitType;
@@ -1887,12 +1991,21 @@
     }
 
     function selectActorAndToggleDraw(actorId) {
-        selectActor(actorId);
+        // Forceer selectie (niet toggelen/deselecteren) zodat de Route-knop altijd naar
+        // tekenmodus voor déze acteur gaat, ook als hij al geselecteerd was.
+        state.selectedActorId = actorId;
+        hoveredActorSegment = null;
+        pinnedActorSegment = null;
+        actorHighlightLayer.clearLayers();
+        state.splitAction = null;
+        fullRedraw();
         toggleDraw('actor');
     }
 
     function selectActor(actorId) {
-        state.selectedActorId = actorId;
+        // Nogmaals klikken op de al-geselecteerde acteur deselecteert deze, zodat de
+        // routepunten weer verborgen worden zonder eerst een andere acteur te moeten kiezen.
+        state.selectedActorId = state.selectedActorId === actorId ? null : actorId;
         hoveredActorSegment = null;
         pinnedActorSegment = null;
         actorHighlightLayer.clearLayers();
@@ -1903,7 +2016,7 @@
             updateDrawButtonStyles();
         }
         state.splitAction = null;
-        updateUI();
+        fullRedraw();
     }
 
     function updateDrawButtonStyles() {
@@ -2261,8 +2374,14 @@
             if (actor && split && actor.points.length > 1) {
                 saveState();
                 const distance = findDistanceAlongRoute(actor.points, e.latlng);
-                if (state.splitAction.kind === 'start') split.startDist = distance;
-                if (state.splitAction.kind === 'merge') split.mergeDist = Math.max(split.startDist || 0, distance);
+                if (state.splitAction.kind === 'start') {
+                    split.startDist = distance;
+                    split.startTime = null;
+                }
+                if (state.splitAction.kind === 'merge') {
+                    split.mergeDist = Math.max(split.startDist || 0, distance);
+                    split.mergeTime = null;
+                }
                 state.splitAction = null;
                 state.drawType = null;
                 state.drawing = false;
@@ -2296,11 +2415,29 @@
         if (state.drawType === 'split-alt') {
             const actor = state.actors.find(item => item.id === state.selectedActorId);
             const split = actor?.splits?.find(item => item.id === state.pendingSplitId);
-            if (split) {
+            const startPoint = actor && split && actor.points.length > 1
+                ? pointAtDistance(actor.points, Number(split.startDist) || 0)
+                : null;
+            const mergePoint = actor && split && actor.points.length > 1
+                ? pointAtDistance(actor.points, Number(split.mergeDist) || 0)
+                : null;
+            if (split && actor && startPoint && mergePoint) {
                 saveState();
-                split.points.push(e.latlng);
-                const previous = split.segments[split.segments.length - 1] || { speed: actor.defaultSpeed || 5, type: actor.defaultType || 'walk' };
-                split.segments.push({ ...previous });
+                while (split.segments.length < split.points.length + 1) {
+                    split.segments.push({ speed: actor.defaultSpeed || 5, type: actor.defaultType || 'walk', waitTime: 0, syncToBoat: false, boatTriggerDist: 0 });
+                }
+                const routePoints = [startPoint, ...split.points, mergePoint];
+                if (isNearRoute(routePoints, e.latlng)) {
+                    const insertedRouteIndex = insertPointIntoRoute(routePoints, e.latlng);
+                    const splitPointIndex = insertedRouteIndex - 1;
+                    const previous = split.segments[splitPointIndex] || { speed: actor.defaultSpeed || 5, type: actor.defaultType || 'walk', waitTime: 0 };
+                    split.points.splice(splitPointIndex, 0, e.latlng);
+                    split.segments.splice(splitPointIndex, 0, { ...previous });
+                } else {
+                    split.points.push(e.latlng);
+                    const previous = split.segments[split.segments.length - 1] || { speed: actor.defaultSpeed || 5, type: actor.defaultType || 'walk', waitTime: 0 };
+                    split.segments.push({ ...previous });
+                }
                 fullRedraw();
                 autoSave();
             }
@@ -2429,6 +2566,28 @@
         autoSave();
     }
 
+    function deleteSplitRoutePoint(event, actorId, splitId, pointIndex) {
+        if (event) {
+            event.stopPropagation();
+            event.preventDefault();
+        }
+        const actor = state.actors.find(item => item.id === actorId);
+        const split = actor?.splits?.find(item => item.id === splitId);
+        if (!actor || !split || pointIndex < 0 || pointIndex >= split.points.length) return;
+        if (!confirm(`Weet je zeker dat je splitroutepunt ${pointIndex + 1} wilt verwijderen?`)) return;
+
+        saveState();
+        split.points.splice(pointIndex, 1);
+        // A split route has one more segment than intermediate points (start -> merge).
+        // Removing a point joins its adjacent legs, retaining the preceding leg settings.
+        if (split.segments.length > 0) {
+            split.segments.splice(pointIndex, 1);
+            split.segments = split.segments.slice(0, split.points.length + 1);
+        }
+        fullRedraw();
+        autoSave();
+    }
+
     function addSong() {
         let name = document.getElementById('songName').value.trim() || 'Nieuw nummer';
         let dur = parseDuration(document.getElementById('songDur').value.trim());
@@ -2498,8 +2657,7 @@
                         duration: duration, 
                         startTime: state.simTime > 0 ? state.simTime : 0,
                         color,
-                        dataUrl: audioUrl,
-                        url: audioUrl
+                        dataUrl: audioUrl
                     });
                     loadedCount++;
                     if (loadedCount === totalFiles) {
@@ -2895,7 +3053,8 @@
         const split = {
             id: crypto.randomUUID(), name: `Split ${(actor.splits || []).length + 1}`,
             startDist: null, mergeDist: null, startTime: null, mergeTime: null, color: '#0f766e',
-            points: [], segments: []
+            points: [],
+            segments: [{ speed: actor.defaultSpeed || 5, type: actor.defaultType || 'walk', waitTime: 0, syncToBoat: false, boatTriggerDist: 0 }]
         };
         actor.splits = actor.splits || [];
         actor.splits.push(split);
@@ -3147,8 +3306,8 @@
                                 </div>
                             </div>
                             <div class="grid grid-cols-2 gap-2 text-[10px] text-slate-600 mb-2">
-                                <label>Start (m)<input type="number" min="0" placeholder="kies op route" value="${split.startDist ?? ''}" onchange="saveState();let s=state.actors.find(a=>a.id==='${actor.id}').splits.find(x=>x.id==='${split.id}');s.startDist=this.value===''?null:Math.max(0,parseFloat(this.value)||0);if(s.mergeDist!==null&&s.mergeDist<=s.startDist)s.mergeDist=null;fullRedraw();autoSave();" class="w-full border border-indigo-200 rounded px-1.5 py-1 bg-white"></label>
-                                <label>Merge (m)<input type="number" min="0" placeholder="kies later op route" value="${split.mergeDist ?? ''}" onchange="saveState();let s=state.actors.find(a=>a.id==='${actor.id}').splits.find(x=>x.id==='${split.id}');let value=this.value===''?null:Math.max(0,parseFloat(this.value)||0);s.mergeDist=value!==null&&s.startDist!==null&&value>s.startDist?value:null;fullRedraw();autoSave();" class="w-full border border-indigo-200 rounded px-1.5 py-1 bg-white"></label>
+                                <label>Start (m)<input type="number" min="0" placeholder="kies op route" value="${split.startDist ?? ''}" onchange="saveState();let s=state.actors.find(a=>a.id==='${actor.id}').splits.find(x=>x.id==='${split.id}');s.startDist=this.value===''?null:Math.max(0,parseFloat(this.value)||0);s.startTime=null;if(s.mergeDist!==null&&s.mergeDist<=s.startDist)s.mergeDist=null;fullRedraw();autoSave();" class="w-full border border-indigo-200 rounded px-1.5 py-1 bg-white"></label>
+                                <label>Merge (m)<input type="number" min="0" placeholder="kies later op route" value="${split.mergeDist ?? ''}" onchange="saveState();let s=state.actors.find(a=>a.id==='${actor.id}').splits.find(x=>x.id==='${split.id}');let value=this.value===''?null:Math.max(0,parseFloat(this.value)||0);s.mergeDist=value!==null&&s.startDist!==null&&value>s.startDist?value:null;s.mergeTime=null;fullRedraw();autoSave();" class="w-full border border-indigo-200 rounded px-1.5 py-1 bg-white"></label>
                             </div>
                             <div class="grid grid-cols-2 gap-2 text-[10px] text-slate-600 mb-2">
                                 <label>Starttijd (sec)<input type="number" min="0" placeholder="auto" value="${split.startTime ?? ''}" onchange="saveState();let s=state.actors.find(a=>a.id==='${actor.id}').splits.find(x=>x.id==='${split.id}');s.startTime=this.value===''?null:Math.max(0,parseFloat(this.value)||0);autoSave();" class="w-full border border-indigo-200 rounded px-1.5 py-1 bg-white"></label>
@@ -3448,6 +3607,7 @@
         addActorSplit,
         removeActorSplit,
         setSplitPoint,
+        deleteSplitRoutePoint,
         drawSplitAlternate,
         clearSplitAlternate,
         updateSplitSegment,
