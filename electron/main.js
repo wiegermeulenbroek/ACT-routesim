@@ -139,7 +139,7 @@ function createWindow() {
         height: 900,
         minWidth: 1024,
         minHeight: 700,
-        title: 'Amsterdam Route & Muziek Planner Pro',
+        title: 'ACT Routesimulator',
         webPreferences: {
             preload: path.join(__dirname, 'preload.js'),
             contextIsolation: true,

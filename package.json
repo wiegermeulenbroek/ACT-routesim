@@ -1,7 +1,7 @@
 {
   "name": "amsterdam-route-planner",
   "version": "1.0.0",
-  "description": "Amsterdam Route & Muziek Planner Pro - desktop app (Electron wrapper)",
+  "description": "ACT Routesimulator - desktop app (Electron wrapper)",
   "main": "electron/main.js",
   "private": true,
   "scripts": {
@@ -18,7 +18,7 @@
   },
   "build": {
     "appId": "nl.wiegermeulenbroek.actroutesim",
-    "productName": "Amsterdam Route Planner",
+    "productName": "ACT Routesimulator",
     "files": [
       "electron/**/*",
       "amsterdam_route_planner.html",
