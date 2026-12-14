@@ -26,10 +26,13 @@ GitHub verschijnt die automatisch bij de volgende start.
 ## Kaarttegels geblokkeerd bij lokaal openen?
 
 OpenStreetMap weigert kaarttegels als de pagina als los bestand (`file://`) wordt geopend, omdat de
-browser dan geen Referer meestuurt. Twee oplossingen:
+browser dan geen Referer meestuurt. Als je het bestand gewoon dubbelklikt, begint de app daarom met een
+andere kaartbron (OpenStreetMap Frankrijk) en schakelt zelf over naar een volgende als er geen enkele
+tegel laadt. Rechtsboven in de kaart kun je de kaartlaag ook zelf kiezen (OpenStreetMap, OpenStreetMap
+Frankrijk of Esri straatkaart); die keuze wordt onthouden. Voor de officiële OpenStreetMap-laag kun je ook:
 
-- Gebruik de Pages-link hierboven, of
-- draai lokaal `npm run serve` en open http://localhost:8080 (geen `npm install` nodig, alleen Node.js).
+- de Pages-link hierboven gebruiken, of
+- lokaal `npm run serve` draaien en http://localhost:8080 openen (geen `npm install` nodig, alleen Node.js).
 
 De Electron-app lost dit zelf op.
 
