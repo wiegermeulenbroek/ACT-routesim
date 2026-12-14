@@ -1,0 +1,18 @@
+{
+  "name": "ACT Routesimulator",
+  "short_name": "ACT Route",
+  "description": "Plan en simuleer routes, acteurs en muziek op de kaart van Amsterdam.",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#e2e8f0",
+  "theme_color": "#4f46e5",
+  "lang": "nl",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

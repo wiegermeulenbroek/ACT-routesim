@@ -10,7 +10,32 @@ Deel een project door in de app een JSON-bestand te exporteren en dat bestand ap
 ontvanger te sturen. Die opent de Pages-link en importeert de JSON. De kaart en externe
 webbibliotheken vereisen een internetverbinding.
 
+## Installeren als app op al je apparaten (aanbevolen)
+
+De webapp is een installeerbare app (PWA). Open https://wiegermeulenbroek.github.io/ACT-routesim/ en:
+
+- **Chrome / Brave / Edge (computer):** klik op het installatie-icoon rechts in de adresbalk, of
+  menu > "App installeren" / "Installeren als app".
+- **Android (Chrome):** menu > "App installeren" of "Toevoegen aan startscherm".
+- **iPhone / iPad (Safari):** deelknop > "Zet op beginscherm".
+
+Na de eerste keer laden start de app ook snel en opent hij zonder internet (de kaart zelf heeft wel
+internet nodig; recent bekeken kaarttegels blijven beperkt beschikbaar). Na een nieuwe versie op
+GitHub verschijnt die automatisch bij de volgende start.
+
+## Kaarttegels geblokkeerd bij lokaal openen?
+
+OpenStreetMap weigert kaarttegels als de pagina als los bestand (`file://`) wordt geopend, omdat de
+browser dan geen Referer meestuurt. Twee oplossingen:
+
+- Gebruik de Pages-link hierboven, of
+- draai lokaal `npm run serve` en open http://localhost:8080 (geen `npm install` nodig, alleen Node.js).
+
+De Electron-app lost dit zelf op.
+
 ## De webapp gebruiken (altijd beschikbaar, geen installatie nodig)
+
+> Let op: als je het bestand dubbelklikt (`file://`) blokkeert OpenStreetMap de kaarttegels, zie hierboven.
 
 `amsterdam_route_planner.html` is en blijft een losstaand bestand. Dubbelklik erop (of open het
 via "Bestand > Openen" in je browser) en de app werkt precies zoals je gewend bent - kaart,
@@ -91,4 +116,6 @@ muis, Cmd+C) en stuur die door - dan kunnen we gericht kijken wat er misgaat, in
 npm run dist:mac
 ```
 Het resultaat komt in de map `release/`. Dit is alleen nodig als je de app als apart bestand wilt
-kunnen delen/installeren buiten deze projectmap.
+kunnen delen/installeren buiten deze projectmap. Voor Windows en Linux zijn er ook
+`npm run dist:win` en `npm run dist:linux` (die zijn nog niet getest; bouw ze bij voorkeur op het
+betreffende besturingssysteem).
