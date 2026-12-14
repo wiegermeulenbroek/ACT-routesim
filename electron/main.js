@@ -3,7 +3,7 @@
 // in een BrowserWindow, en voegt twee dingen toe die alleen als desktop-app kunnen:
 //   1. Echte bestandsopslag voor 360°-video's (i.p.v. base64 in localStorage).
 //   2. Automatische updates via GitHub Releases (electron-updater).
-const { app, BrowserWindow, ipcMain, dialog, protocol, net, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, protocol, net, shell, session } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const fsp = fs.promises;
@@ -19,6 +19,7 @@ try {
     console.warn('electron-updater niet beschikbaar, auto-update uitgeschakeld:', e.message);
 }
 
+const TILE_REFERER = 'https://wiegermeulenbroek.github.io/ACT-routesim/';
 const VIDEO_SCHEME = 'appvideo';
 const VIDEOS_DIRNAME = 'videos';
 const VIDEOS_MANIFEST = 'videos-manifest.json';
@@ -191,7 +192,20 @@ function setupAutoUpdater(mainWindow) {
     }, 3000);
 }
 
+// OpenStreetMap blokkeert tegelverzoeken zonder geldige Referer (usage policy). Een pagina die via
+// file:// geladen wordt stuurt er geen mee, dus voegen we hem hier toe voor alleen de tegelserver.
+function setupTileReferer() {
+    session.defaultSession.webRequest.onBeforeSendHeaders(
+        { urls: ['https://tile.openstreetmap.org/*', 'https://*.tile.openstreetmap.org/*'] },
+        (details, callback) => {
+            details.requestHeaders['Referer'] = TILE_REFERER;
+            callback({ requestHeaders: details.requestHeaders });
+        }
+    );
+}
+
 app.whenReady().then(() => {
+    setupTileReferer();
     registerVideoProtocol();
     const mainWindow = createWindow();
     setupAutoUpdater(mainWindow);
