@@ -407,17 +407,90 @@
         // te voorkomen dat dit alsnog niet-bestaande tegels boven niveau 19 opvraagt, wordt
         // maxNativeZoom met dat offset gecompenseerd naar 18. Boven de kaartzoom van 19/20
         // worden de laatste echte tegels uitvergroot (overzoom) i.p.v. leeg te blijven.
-        const basemapLayer = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-            attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
-            maxZoom: 22,
-            maxNativeZoom: 18,
-            detectRetina: true
-        }).addTo(map);
+        //
+        // Kaartlagen: tile.openstreetmap.org weigert verzoeken zonder Referer, en dat gebeurt als je dit
+        // bestand direct opent (file://). Daarom zijn er alternatieve tegelbronnen die dat niet nodig
+        // hebben. Rechtsboven in de kaart kun je de kaartlaag wisselen; de app kiest zelf een
+        // terugvaloptie als de standaardlaag geen enkele tegel kan laden.
+        const BASEMAP_ORDER = ['osm', 'osmfr', 'esri'];
+        const basemapOptions = { maxZoom: 22, maxNativeZoom: 18, detectRetina: true };
+        const basemaps = {
+            osm: {
+                label: 'OpenStreetMap',
+                layer: L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                    ...basemapOptions,
+                    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+                })
+            },
+            osmfr: {
+                label: 'OpenStreetMap Frankrijk',
+                layer: L.tileLayer('https://{s}.tile.openstreetmap.fr/osmfr/{z}/{x}/{y}.png', {
+                    ...basemapOptions,
+                    subdomains: 'abc',
+                    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors, tiles by <a href="https://www.openstreetmap.fr/">OpenStreetMap France</a>'
+                })
+            },
+            esri: {
+                label: 'Esri straatkaart',
+                layer: L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {
+                    ...basemapOptions,
+                    attribution: 'Tiles &copy; Esri &mdash; Esri, HERE, Garmin, OpenStreetMap contributors'
+                })
+            }
+        };
 
-        basemapLayer.on('tileerror', (event) => {
-            console.warn('Basemap tile could not be loaded', event.coords);
+        // Via file:// (zonder Electron) stuurt de browser geen Referer mee: begin dan met een bron die
+        // dat niet vereist. Een eerder zelf gekozen kaartlaag gaat voor.
+        const openedAsPlainFile = location.protocol === 'file:' && !(window.electronAPI && window.electronAPI.isElectron);
+        let savedBasemap = null;
+        try { savedBasemap = localStorage.getItem('actBasemap'); } catch (e) { /* opslag niet beschikbaar */ }
+        let activeBasemap = (savedBasemap && basemaps[savedBasemap]) ? savedBasemap : (openedAsPlainFile ? 'osmfr' : 'osm');
+        // Volgorde van terugvallen: bij een los bestand eerst bronnen die geen Referer nodig hebben.
+        const fallbackOrder = openedAsPlainFile ? ['osmfr', 'esri', 'osm'] : ['osm', 'osmfr', 'esri'];
+        let switchingAutomatically = false;
+        const basemapStats = { loaded: 0, failed: 0 };
+        const triedBasemaps = new Set([activeBasemap]);
+
+        BASEMAP_ORDER.forEach((key) => {
+            const layer = basemaps[key].layer;
+            layer.on('tileload', () => { if (key === activeBasemap) basemapStats.loaded++; });
+            layer.on('tileerror', (event) => {
+                console.warn(`Basemap tile (${basemaps[key].label}) could not be loaded`, event.coords);
+                if (key !== activeBasemap) return;
+                basemapStats.failed++;
+                // Geen enkele tegel gelukt na een paar fouten: probeer automatisch de volgende bron.
+                if (basemapStats.loaded === 0 && basemapStats.failed >= 4) {
+                    const next = fallbackOrder.find((k) => !triedBasemaps.has(k));
+                    if (next) {
+                        console.warn(`Kaartlaag ${basemaps[key].label} werkt niet, overschakelen naar ${basemaps[next].label}`);
+                        triedBasemaps.add(next);
+                        switchingAutomatically = true;
+                        map.removeLayer(layer);
+                        basemaps[next].layer.addTo(map);
+                        switchingAutomatically = false;
+                    }
+                }
+            });
         });
-        
+
+        basemaps[activeBasemap].layer.addTo(map);
+
+        const basemapControlLayers = {};
+        BASEMAP_ORDER.forEach((key) => { basemapControlLayers[basemaps[key].label] = basemaps[key].layer; });
+        L.control.layers(basemapControlLayers, null, { position: 'topright', collapsed: true }).addTo(map);
+
+        map.on('baselayerchange', (event) => {
+            const key = BASEMAP_ORDER.find((k) => basemaps[k].layer === event.layer);
+            if (!key) return;
+            activeBasemap = key;
+            basemapStats.loaded = 0;
+            basemapStats.failed = 0;
+            if (!switchingAutomatically) {
+                triedBasemaps.add(key);
+                try { localStorage.setItem('actBasemap', key); } catch (e) { /* niet erg */ }
+            }
+        });
+
         const routeLayer = L.layerGroup().addTo(map);
         const actorLayer = L.layerGroup().addTo(map);
         const actorHighlightLayer = L.layerGroup().addTo(map);
